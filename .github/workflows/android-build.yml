@@ -4,6 +4,9 @@ on:
     branches: [android-port]
     paths:
       - 'android/**'
+      - 'src/sources.rs'
+      - 'src/transfer/mod.rs'
+      - 'src/link.rs'
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 permissions:

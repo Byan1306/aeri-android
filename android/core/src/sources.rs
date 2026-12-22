@@ -77,6 +77,14 @@ fn row_id(v: &Value) -> Option<String> {
 
 pub(super) fn process(input: &Value) -> Option<Value> {
     let op = input["op"].as_str()?;
+    if op == "address" {
+        let ip = input["ip"].as_str()?.parse::<IpAddr>().ok()?;
+        return Some(json!({"allowed":class_of_ip(ip)==Class::Public}));
+    }
+    if op == "request" {
+        let url = Url::parse(input["url"].as_str()?).ok()?;
+        return Some(json!({"allowed":public(&url)}));
+    }
     if op == "media" {
         return media(&input["response"]);
     }
@@ -214,6 +222,36 @@ fn rejects_ineligible_sources() {
     }
     assert_eq!(
         media(&json!({"url":"https://example.org/manifest","manifest":"dash"})).unwrap()["dash"],
+        true
+    );
+}
+
+#[test]
+fn rechecks_source_dns_and_nested_media_requests() {
+    for ip in [
+        "127.0.0.1",
+        "::ffff:192.168.1.1",
+        "100.65.2.1",
+        "fd00::a",
+        "fe80::1",
+    ] {
+        assert_eq!(
+            process(&json!({"op":"address","ip":ip})).unwrap()["allowed"],
+            false
+        );
+    }
+    for url in [
+        "file:///data/a",
+        "https://x.local/a",
+        "https://googlevideo.com/a",
+    ] {
+        assert_eq!(
+            process(&json!({"op":"request","url":url})).unwrap()["allowed"],
+            false
+        );
+    }
+    assert_eq!(
+        process(&json!({"op":"address","ip":"8.8.8.8"})).unwrap()["allowed"],
         true
     );
 }
