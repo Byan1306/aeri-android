@@ -85,7 +85,7 @@ fn worker(rx: mpsc::Receiver<Request>, ready: mpsc::SyncSender<anyhow::Result<()
                 Command::Stop => { if let Some(p) = current.take() { p.stop(); } staged.take(); },
                 Command::Eq(on, gains, no_clip) => {
                     anyhow::ensure!(gains.iter().all(|v| v.is_finite()), "invalid EQ gains");
-                    params.eq.set(on, &gains, no_clip);
+                    params.eq.set_over(on, &gains, no_clip, 0);
                 }
                 Command::Status => return Ok(match &current {
                     Some(p) if !p.empty() && p.is_paused() => 2,

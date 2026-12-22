@@ -112,7 +112,7 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setEq(mut env: JNIEn
         anyhow::ensure!(values.iter().all(|v| v.is_finite()), "non-finite EQ gain");
         let map = sessions().lock().map_err(|_| anyhow::anyhow!("decoder lock poisoned"))?;
         let s = map.get(&handle).ok_or_else(|| anyhow::anyhow!("decoder closed"))?;
-        s.params.eq.set(enabled != 0, &values, no_clip != 0);
+        s.params.eq.set_over(enabled != 0, &values, no_clip != 0, 0);
         Ok(())
     });
 }
