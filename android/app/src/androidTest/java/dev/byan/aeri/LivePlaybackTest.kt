@@ -25,6 +25,70 @@ import org.junit.Test
 class LivePlaybackTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    /** Real provider results, no desktop bridge, no fixture metadata. The long
+     * track is sampled at multiple positions and near its actual end; the host
+     * smoke script separately decodes both entire source files. */
+    @Test fun liveSearchPlayPauseSeekAndAdvance() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("aeriLive") == "true")
+        val runner=InstrumentationRegistry.getInstrumentation()
+        val context=runner.targetContext
+        val page=runBlocking { MusicSearch.search("piano",null,null) }
+        assertTrue("Need two verified recordings",page.audio.size>=2)
+        val tracks=page.audio.take(2)
+        assertNotEquals(tracks[0].id,tracks[1].id)
+        val future=MediaController.Builder(context,SessionToken(context,ComponentName(context,PlaybackService::class.java))).buildAsync()
+        val controller=future.get(20,TimeUnit.SECONDS)
+        fun onMain(action:()->Unit)=runner.runOnMainSync { action() }
+        fun awaitState(description:String, timeoutMs:Long=30000, condition:()->Boolean) {
+            val end=android.os.SystemClock.elapsedRealtime()+timeoutMs
+            while(android.os.SystemClock.elapsedRealtime()<end){
+                var ready=false
+                onMain {
+                    controller.playerError?.let { throw AssertionError("Playback failed: ${it.errorCodeName}",it) }
+                    ready=condition()
+                }
+                if(ready)return
+                Thread.sleep(100)
+            }
+            fail(description)
+        }
+        try {
+            onMain {
+                assertTrue(SourcePlayback.setRecordings(tracks))
+                controller.shuffleModeEnabled=false
+                controller.repeatMode=Player.REPEAT_MODE_OFF
+                controller.setMediaItems(tracks.map{it.item()},0,0)
+                controller.prepare();controller.play()
+            }
+            awaitState("First real track did not play") { controller.isPlaying && controller.duration>15000 && controller.currentPosition>1000 }
+            onMain { controller.pause() }
+            awaitState("Pause did not take effect") { !controller.isPlaying }
+            var paused=0L
+            onMain { paused=controller.currentPosition }
+            Thread.sleep(1000)
+            onMain { assertTrue(kotlin.math.abs(controller.currentPosition-paused)<300);controller.play() }
+            awaitState("Resume did not advance") { controller.isPlaying && controller.currentPosition>paused+500 }
+            onMain { controller.seekTo(10000) }
+            awaitState("Forward seek failed") { controller.isPlaying && controller.currentPosition in 9500L..15000L }
+            onMain { controller.seekTo(2000) }
+            awaitState("Backward seek failed") { controller.isPlaying && controller.currentPosition in 1800L..7000L }
+            // Explicitly put the activity in the background while the MediaSession
+            // continues. This verifies service playback independent of the screen UI.
+            runner.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
+            var before=0L
+            onMain { before=controller.currentPosition }
+            awaitState("Background service did not advance") { controller.isPlaying && controller.currentPosition>before+1000 }
+            onMain { controller.seekTo(controller.duration-1500) }
+            awaitState("Queue did not advance to the second real recording",60000) {
+                controller.currentMediaItem?.mediaId == tracks[1].id && controller.isPlaying && controller.currentPosition>1000
+            }
+            onMain { assertTrue(controller.duration>0) }
+        } finally {
+            onMain { controller.stop();controller.clearMediaItems();MediaController.releaseFuture(future);SourcePlayback.clear() }
+            runner.uiAutomation.executeShellCommand("am start -n dev.byan.aeri/.MainActivity").close()
+        }
+    }
+
     @Test fun publicRecordingReachesAAudioThroughRodio() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("aeriLive") == "true")
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
