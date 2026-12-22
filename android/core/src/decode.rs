@@ -13,15 +13,15 @@ impl Decoder {
         };
         Ok(Self { source })
     }
-    pub fn channels(&self) -> u16 { self.source.channels().get() }
-    pub fn sample_rate(&self) -> u32 { self.source.sample_rate().get() }
+    pub fn channel_count(&self) -> u16 { self.source.channels().get() }
+    pub fn rate_hz(&self) -> u32 { self.source.sample_rate().get() }
     pub fn duration(&self) -> Option<Duration> { self.source.total_duration() }
     pub fn seek(&mut self, at: Duration) -> anyhow::Result<()> {
         self.source.try_seek(at).map_err(|e| anyhow::anyhow!("seek: {e:?}"))
     }
     pub fn read(&mut self, samples: usize) -> Vec<f32> {
         // Keep Java reads bounded; never load the entire track.
-        let ch = usize::from(self.channels());
+        let ch = usize::from(self.channel_count());
         let n = samples.min(65_536) / ch * ch;
         self.source.by_ref().take(n).collect()
     }

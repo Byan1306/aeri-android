@@ -59,7 +59,7 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_openDecoder(mut env:
         let path = string(env, &path)?;
         let decoder = Decoder::open(Path::new(&path), duration.max(0) as u64)?;
         let params = Parameters::default();
-        let dsp = Dsp::new(&params, decoder.sample_rate(), decoder.channels())?;
+        let dsp = Dsp::new(&params, decoder.rate_hz(), decoder.channel_count())?;
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         sessions().lock().map_err(|_| anyhow::anyhow!("decoder lock poisoned"))?.insert(id, Session { decoder, params, dsp });
         Ok(id)
@@ -71,7 +71,7 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_decoderInfo(mut env:
     call(&mut env, std::ptr::null_mut(), |env| {
         let map = sessions().lock().map_err(|_| anyhow::anyhow!("decoder lock poisoned"))?;
         let s = map.get(&handle).ok_or_else(|| anyhow::anyhow!("decoder closed"))?;
-        let data = [s.decoder.sample_rate() as i64, s.decoder.channels() as i64, s.decoder.duration().map_or(-1, |d| d.as_millis().min(i64::MAX as u128) as i64)];
+        let data = [s.decoder.rate_hz() as i64, s.decoder.channel_count() as i64, s.decoder.duration().map_or(-1, |d| d.as_millis().min(i64::MAX as u128) as i64)];
         let out = env.new_long_array(3)?;
         env.set_long_array_region(&out, 0, &data)?;
         Ok(out.into_raw())
@@ -83,7 +83,7 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_readPcm(mut env: JNI
     call(&mut env, std::ptr::null_mut(), |env| {
         let mut map = sessions().lock().map_err(|_| anyhow::anyhow!("decoder lock poisoned"))?;
         let s = map.get_mut(&handle).ok_or_else(|| anyhow::anyhow!("decoder closed"))?;
-        anyhow::ensure!(count >= s.decoder.channels() as i32, "buffer smaller than a frame");
+        anyhow::ensure!(count >= s.decoder.channel_count() as i32, "buffer smaller than a frame");
         let mut samples = s.decoder.read(count as usize);
         s.dsp.process(&mut samples)?;
         let out = env.new_float_array(samples.len() as i32)?;
@@ -98,7 +98,7 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_seek(mut env: JNIEnv
         let mut map = sessions().lock().map_err(|_| anyhow::anyhow!("decoder lock poisoned"))?;
         let s = map.get_mut(&handle).ok_or_else(|| anyhow::anyhow!("decoder closed"))?;
         s.decoder.seek(Duration::from_millis(millis.max(0) as u64))?;
-        s.dsp = Dsp::new(&s.params, s.decoder.sample_rate(), s.decoder.channels())?;
+        s.dsp = Dsp::new(&s.params, s.decoder.rate_hz(), s.decoder.channel_count())?;
         Ok(())
     });
 }
