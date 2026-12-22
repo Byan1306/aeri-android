@@ -48,7 +48,7 @@ fn process(kind: i32, input: &[u8]) -> Option<Vec<u8>> {
 
 // Standard UTF-8 byte arrays preserve supplementary characters and embedded NUL.
 // No JVM references escape this call and panics never unwind through JNI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePage(
     env: JNIEnv,
     _class: JClass,

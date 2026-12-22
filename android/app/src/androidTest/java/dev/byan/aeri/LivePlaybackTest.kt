@@ -37,8 +37,8 @@ class LivePlaybackTest {
         assertEquals("0f997fac6874623af136901d1581a054c340085d25fc088a72aa0c472f8bfadc", hash)
         assertTrue(NativeCore.loaded)
         val frames = NativeCore.nativePreview(app, recording)
-        assertTrue("Expected about six seconds submitted to AAudio, got $frames frames",
-            frames in 275000..300000)
+        // Final granule position from this exact recording, also checked with FFmpeg.
+        assertEquals("Unexpected AAudio frame count", 288047, frames)
     }
 
     @Test fun publicRecordingPlaysInAeriThroughTheService() {

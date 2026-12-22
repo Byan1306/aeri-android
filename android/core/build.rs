@@ -34,6 +34,53 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     desktop_assets(&out);
     fs::write(
+        out.join("opus_container.rs"),
+        section(
+            &read("stream.rs"),
+            "pub fn opus_container(",
+            "/// Where a podcast feed",
+        ),
+    )
+    .unwrap();
+    let stream = read("stream.rs");
+    fs::write(
+        out.join("mp4.rs"),
+        section(
+            &stream,
+            "/// Gapless trim points",
+            "/// A song's decoder: rodio's own",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        out.join("mp4_test.rs"),
+        section(
+            &stream,
+            "    #[test]\n    fn mp4_elst_parses",
+            "    /// A file of one of the user's sources, all of it here already.",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        out.join("boxes.rs"),
+        section(
+            &read("video.rs"),
+            "pub(crate) fn be32(",
+            "/// What the start of the file says",
+        ),
+    )
+    .unwrap();
+    let opus = read("opus.rs");
+    fs::write(
+        out.join("opus.rs"),
+        section(
+            &opus,
+            "use std::io::{Read",
+            "/// YouTube's WebM Opus as an Ogg",
+        ),
+    )
+    .unwrap();
+    fs::write(
         out.join("expires.rs"),
         section(
             &read("ytdlp.rs"),

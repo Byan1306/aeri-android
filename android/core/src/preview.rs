@@ -2,10 +2,12 @@
 //! Bounded native playback for validation before switching the default engine.
 //! Decode off the AAudio callback. No network or provider-specific logic here.
 use rodio::{
-    conversions::{ChannelCountConverter, SampleRateConverter},
     Decoder, Source,
+    conversions::{ChannelCountConverter, SampleRateConverter},
 };
-use std::{io::Cursor, num::NonZero};
+use std::{io::Cursor, num::NonZero, time::Duration};
+
+include!(concat!(env!("OUT_DIR"), "/mp4.rs"));
 
 pub const RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
@@ -16,9 +18,66 @@ pub fn decode(data: Vec<u8>) -> Option<Vec<f32>> {
     if data.is_empty() || data.len() > MAX_BYTES {
         return None;
     }
+    let len = data.len() as u64;
+    if crate::stream::opus_container(&data) {
+        return render(crate::opus::OpusSource::new(Cursor::new(data), len, 0).ok()?);
+    }
+    // Announce the length so ISO MP4 can seek to metadata after the media data.
+    let edit = if data.get(4..8) == Some(b"ftyp") {
+        parse_mp4_elst(&data)
+    } else {
+        None
+    };
+    let vorbis_end = vorbis_frames(&data);
+    let decoder = Decoder::builder()
+        .with_data(Cursor::new(data))
+        .with_byte_len(len)
+        .build()
+        .ok()?;
+    let mut pcm = render(Mp4Trim::new(decoder, edit))?;
+    if let Some(frames) = vorbis_end {
+        pcm.truncate(frames * CHANNELS as usize);
+    }
+    (!pcm.is_empty()).then_some(pcm)
+}
+
+// Single-stream Ogg Vorbis can finish inside a transform block. Honor the
+// final page's granule position only when it belongs to the initial stream.
+fn vorbis_frames(bytes: &[u8]) -> Option<usize> {
+    if !bytes.starts_with(b"OggS") {
+        return None;
+    }
+    let packet = bytes.get(27 + *bytes.get(26)? as usize..)?;
+    if !packet.starts_with(b"\x01vorbis") {
+        return None;
+    }
+    let rate = u32::from_le_bytes(packet.get(12..16)?.try_into().ok()?);
+    if !(8000..=384000).contains(&rate) {
+        return None;
+    }
+    let serial = bytes.get(14..18)?;
+    let mut page = bytes;
+    loop {
+        if !page.starts_with(b"OggS\x00") || page.get(14..18)? != serial {
+            return None;
+        }
+        let end = 27 + *page.get(26)? as usize;
+        let payload: usize = page.get(27..end)?.iter().map(|&n| n as usize).sum();
+        let rest = page.get(end + payload..)?;
+        if page[5] & 4 != 0 {
+            let position = u64::from_le_bytes(page[6..14].try_into().ok()?);
+            if !rest.is_empty() || position == 0 || position > 10 * rate as u64 {
+                return None;
+            }
+            return Some((position * RATE as u64 / rate as u64) as usize);
+        }
+        page = rest;
+    }
+}
+
+fn render(mut decoder: impl Source) -> Option<Vec<f32>> {
     // A Vorbis header can produce a zero-length initial span. Pull directly
     // through Rodio's converters so it is not mistaken for end of stream.
-    let mut decoder = Decoder::try_from(Cursor::new(data)).ok()?;
     let first = decoder.next()?;
     let channels = decoder.channels();
     let rate = decoder.sample_rate();
@@ -43,11 +102,11 @@ pub fn decode(data: Vec<u8>) -> Option<Vec<f32>> {
 mod android {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use jni::objects::{GlobalRef, JByteArray, JClass, JObject};
     use jni::JNIEnv;
+    use jni::objects::{GlobalRef, JByteArray, JClass, JObject};
     use std::sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
     use std::time::{Duration, Instant};
 
@@ -94,7 +153,7 @@ mod android {
         (!failed.load(Ordering::Acquire)).then_some((count / 2) as i32)
     }
 
-    #[no_mangle]
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePreview(
         env: JNIEnv,
         _: JClass,
@@ -133,6 +192,24 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!(concat!(env!("OUT_DIR"), "/mp4_test.rs"));
+    #[test]
+    fn desktop_opus_and_alac_frame_counts() {
+        let opus = include_bytes!("../../../src/testdata/opus.webm");
+        let alac = include_bytes!("../../../src/testdata/ramp-24-48.m4a");
+        // The WebM fixture has both pre-skip and trailing discard padding.
+        assert_eq!(decode(opus.to_vec()).unwrap().len(), 48_480 * 2);
+        assert_eq!(decode(alac.to_vec()).unwrap().len(), 24_000 * 2);
+    }
+
+    #[test]
+    fn ogg_vorbis_header_is_not_the_end_of_the_track() {
+        let file = include_bytes!("../../../src/testdata/vorbis.ogg");
+        assert!(!crate::stream::opus_container(file));
+        let samples = decode(file.to_vec()).unwrap();
+        assert!(samples.len() > 16_000 && samples.iter().any(|x| x.abs() > 0.001));
+    }
+
     #[test]
     fn rejects_unsupported_or_oversize_input() {
         assert!(decode(vec![1; 128]).is_none());

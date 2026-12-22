@@ -5,6 +5,10 @@ on:
     paths:
       - 'android/**'
       - 'src/audio/eq.rs'
+      - 'src/opus.rs'
+      - 'src/stream.rs'
+      - 'src/video.rs'
+      - 'src/testdata/**'
       - "src/preset.rs"
       - "src/i18n.rs"
       - "src/theme.rs"

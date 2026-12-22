@@ -11,6 +11,29 @@ mod sources;
 pub mod eq;
 mod dsp;
 pub mod preview;
+mod video {
+    include!(concat!(env!("OUT_DIR"), "/boxes.rs"));
+}
+mod stream {
+    include!(concat!(env!("OUT_DIR"), "/opus_container.rs"));
+    pub type StreamReader = std::io::Cursor<Vec<u8>>;
+}
+mod opus {
+    // Local previews are already bounded and resident, unlike a PC network reader.
+    trait Header {
+        fn block_at(&mut self, pos: usize) -> std::io::Result<&[u8]>;
+    }
+    impl Header for crate::stream::StreamReader {
+        fn block_at(&mut self, pos: usize) -> std::io::Result<&[u8]> {
+            if pos == 0 {
+                Ok(self.get_ref())
+            } else {
+                Err(std::io::ErrorKind::UnexpectedEof.into())
+            }
+        }
+    }
+    include!(concat!(env!("OUT_DIR"), "/opus.rs"));
+}
 #[path = "../../../src/preset.rs"]
 pub mod preset;
 pub mod theme;
@@ -25,14 +48,14 @@ pub fn valid_code(packed: u64) -> bool {
     packed >> 48 == 0 && (0..6).all(|i| ALPHABET.contains(&((packed >> (8 * i)) as u8)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeCounts(
     _env: *mut c_void, _class: *mut c_void, heard_ms: i64, length_ms: i64,
 ) -> u8 {
     counts(heard_ms.max(0) as u64, u64::try_from(length_ms).ok()) as u8
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeValidCode(
     _env: *mut c_void, _class: *mut c_void, packed: i64,
 ) -> u8 {
@@ -47,7 +70,7 @@ pub fn valid_video_id(id: &[u8]) -> bool {
 pub fn tick_position(pos: u64, playing: bool, elapsed: u64) -> u64 {
     pos.saturating_add(if playing { elapsed.min(60_000) } else { 0 }).min(86_400_000)
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeValidVideoId(
     _env: *mut c_void, _class: *mut c_void, lo: i64, hi: i32,
 ) -> u8 {
@@ -56,7 +79,7 @@ pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeValidVideoId(
     bytes[8..].copy_from_slice(&hi.to_le_bytes()[..3]);
     valid_video_id(&bytes) as u8
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeTickPosition(
     _env: *mut c_void, _class: *mut c_void, pos: i64, playing: u8, elapsed: i64,
 ) -> i64 {

@@ -55,7 +55,7 @@ fn valid(rate: i32, channels: i32, size: i32, gains: &Gains) -> bool {
         && gains.iter().all(|g| (-MAX_DB..=MAX_DB).contains(g))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePreset(
     env: JNIEnv,
     _: JClass,
@@ -69,7 +69,7 @@ pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePreset(
         && env.set_float_array_region(&output, 0, gains).is_ok()) as u8
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePcm(
     env: JNIEnv,
     _: JClass,
