@@ -23,6 +23,10 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'ndk;27.2.12479018'
+      - name: Lint locked Rust core
+        run: |
+          rustup component add clippy
+          cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build extracted Rust core for Android ABIs
         run: ANDROID_NDK_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/27.2.12479018" bash android/scripts/build-native.sh
       - uses: actions/upload-artifact@v4
@@ -85,6 +89,16 @@ jobs:
           path: android/app/src/main/jniLibs/
       - name: Compile and test development build
         run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Verify debug signature, native ABIs and checksum
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries"
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -Fx "lib/$abi/libaeri_core.so" "$RUNNER_TEMP/entries"
+          done
+          sha256sum "$apk"
       - name: Print lint report on failure
         if: failure()
         run: cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt || true
@@ -146,3 +160,28 @@ jobs:
         with:
           name: emulator-test-report
           path: android/app/build/reports/androidTests/
+
+  release-check:
+    needs: native-core
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-rust-core
+          path: android/app/src/main/jniLibs/
+      - name: Check optimized release without publisher keys
+        working-directory: android
+        run: |
+          gradle --no-daemon :app:assembleRelease
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+          stat -c '%s bytes' app/build/outputs/apk/release/app-release-unsigned.apk
+          grep -F 'dev.byan.aeri.NativeCore -> dev.byan.aeri.NativeCore:' app/build/outputs/mapping/release/mapping.txt

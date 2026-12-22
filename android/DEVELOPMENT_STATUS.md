@@ -26,3 +26,5 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 - 🟢 Eight locked Rust tests and strict Clippy on host. Imported Aeri rows now borrow JSON instead of cloning every item, select the active tab and carry artist credits, album and duration. 🟡 Other result types remain outside this song parser.
 
 - cc4a735 · parser. 🟡 Position updates now stop in the background or on pause. The A–B loop timer sleeps on pause. Release shrinking is enabled with JNI names kept. Validate release separately; no size or battery reduction measured. PlaybackEngineTest exercises a native result and a generated offline WAV to end-of-stream on ExoPlayer.
+
+- 65d44af · playback and R8. CI now checks strict Clippy, APK signature, four packaged native libraries, SHA-256 and a separate unsigned release build. It never loads signing credentials on push.
