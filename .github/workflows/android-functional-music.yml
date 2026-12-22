@@ -1,0 +1,85 @@
+name: Android functional music acceptance
+on:
+  push:
+    branches: [feature/functional-music]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  music:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.2.12479018'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Rust and real source checks
+        run: |
+          cargo test --manifest-path android/core/Cargo.toml --locked
+          cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
+          bash android/scripts/smoke-music.sh
+      - name: Compile Android native targets
+        run: |
+          set -euo pipefail
+          bin="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            case "$target" in
+              aarch64*) abi=arm64-v8a ;;
+              x86_64*) abi=x86_64 ;;
+            esac
+            linker="CARGO_TARGET_$(echo "$target" | tr '[:lower:]-' '[:upper:]_')_LINKER"
+            env "$linker=$bin/$target"26-clang cargo build --manifest-path android/core/Cargo.toml --locked --release --target "$target"
+            mkdir -p "android/app/src/main/jniLibs/$abi"
+            cp "android/core/target/$target/release/libaeri_core.so" "android/app/src/main/jniLibs/$abi/"
+          done
+      - name: Kotlin checks and APK build
+        run: gradle -p android --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real music playback through Android service
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=true -Pandroid.testInstrumentationRunnerArguments.class=dev.byan.aeri.MusicEngineTest,dev.byan.aeri.AeriSourceTest,dev.byan.aeri.PlaybackEngineTest,dev.byan.aeri.LivePlaybackTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: functional-music-test-reports
+          path: |
+            android/app/build/reports/tests/
+            android/app/build/reports/androidTests/
+      - name: Prepare ARM64-only development APK after emulator tests pass
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/arm64.apk"
+          zip -q -d "$RUNNER_TEMP/arm64.apk" 'lib/x86_64/*' 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' || true
+          align="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$align" -P 16 -f 4 "$RUNNER_TEMP/arm64.apk" "$RUNNER_TEMP/aligned.apk"
+          "$signer" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --out aeri-functional-music-arm64-debug.apk "$RUNNER_TEMP/aligned.apk"
+          "$signer" verify --verbose aeri-functional-music-arm64-debug.apk
+          unzip -Z1 aeri-functional-music-arm64-debug.apk | grep -Fx 'lib/arm64-v8a/libaeri_core.so'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: functional-music-arm64-debug
+          path: aeri-functional-music-arm64-debug.apk
+          if-no-files-found: error
