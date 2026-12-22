@@ -24,3 +24,5 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 
 - 1c46d25 · [Actions 50981122081](https://github.com/Byan1306/aeri-android/actions/runs/50981122081) Jam + cloud tests. 🟢 7ff7c63 passed all six jobs, including emulator and [debug APK](https://github.com/Byan1306/aeri-android/actions/runs/50980282771/artifacts/17514059116); this baseline predates music JNI.
 - 🟢 Eight locked Rust tests and strict Clippy on host. Imported Aeri rows now borrow JSON instead of cloning every item, select the active tab and carry artist credits, album and duration. 🟡 Other result types remain outside this song parser.
+
+- cc4a735 · parser. 🟡 Position updates now stop in the background or on pause. The A–B loop timer sleeps on pause. Release shrinking is enabled with JNI names kept. Validate release separately; no size or battery reduction measured. PlaybackEngineTest exercises a native result and a generated offline WAV to end-of-stream on ExoPlayer.

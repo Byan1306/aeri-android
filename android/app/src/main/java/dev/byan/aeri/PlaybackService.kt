@@ -89,7 +89,7 @@ class PlaybackService : MediaSessionService() {
             val p=engine?:return
             if(loopStart>=0 && loopEnd>loopStart && p.currentMediaItem?.mediaId==loopMediaId &&
                p.isPlaying && p.currentPosition>=loopEnd) p.seekTo(loopStart)
-            if(loopStart>=0)handler.postDelayed(this,if(p.isPlaying)100L else 1000L)
+            if(loopStart>=0 && p.isPlaying)handler.postDelayed(this,100L)
         }
     }
     override fun onCreate() {
@@ -105,6 +105,8 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object:Player.Listener{
             override fun onIsPlayingChanged(isPlaying:Boolean){
                 collectHeard(player);statPlaying=isPlaying;persistQueue(player)
+                handler.removeCallbacks(loopTask)
+                if(isPlaying && loopStart>=0)handler.post(loopTask)
                 handler.removeCallbacks(statsTask)
                 if(isPlaying)handler.postDelayed(statsTask,1000)
             }

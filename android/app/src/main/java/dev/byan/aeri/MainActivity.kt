@@ -275,8 +275,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             jam?.close();followDesktop=false;jam=it;jamCode=code;dialog=""
         }.onFailure{message=it.message?:"Cannot join Jam"}
     }
+    val songsById by remember { derivedStateOf { songs.associateBy{it.id} } }
     fun hostTracks(p:MediaController):List<Pair<Int,Song>> =
-        List(minOf(p.mediaItemCount,200)){i->i to songs.find{it.id==p.getMediaItemAt(i).mediaId}}
+        List(minOf(p.mediaItemCount,200)){i->i to songsById[p.getMediaItemAt(i).mediaId]}
             .mapNotNull{(index,track)->track?.takeIf{DesktopCatalog.validId(it.videoId)}?.let{index to it}}
     DisposableEffect(jam){
         val connection=jam
@@ -415,7 +416,17 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             }
         }
     }
-    LaunchedEffect(player, full, panel) { while(true){ if(player!=null){position=player.currentPosition.coerceAtLeast(0);duration=player.duration.takeUnless{it==C.TIME_UNSET}?.coerceAtLeast(0)?:0};delay(if(full && panel==1) 60L else 250L)} }
+    LaunchedEffect(player,playing,full,panel,lifecycleOwner) {
+        val active=player?:return@LaunchedEffect
+        if(!playing)return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while(true){
+                position=active.currentPosition.coerceAtLeast(0)
+                duration=active.duration.takeUnless{it==C.TIME_UNSET}?.coerceAtLeast(0)?:0
+                delay(when { !full->1000L; panel==1->100L; else->250L })
+            }
+        }
+    }
     DisposableEffect(library){
         val observer=library.observe{songs=library.songs();playlists=library.playlists()}
         onDispose{library.unobserve(observer)}
