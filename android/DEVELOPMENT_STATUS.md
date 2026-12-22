@@ -17,3 +17,5 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 
 - 71d6e2f · Rust/JNI. A live Beethoven query yielded 12 rows, 6 eligible. A ranged HTTPS read of the first resolved URL decoded as Vorbis 44100 Hz in ffprobe.
 - 🟡 Search → Search open audio uses paginated Commons metadata, native filtering, local library and Media3. YouTube Music opens the official service without credentials. Optional YouTube Data API music video search uses a session key; no live key tested. No extraction, background YouTube playback or account sync. Run MusicEngineTest and listen on device.
+
+- 9c9e71f · [Actions 50980785214](https://github.com/Byan1306/aeri-android/actions/runs/50980785214). 🟡 Cloud now retries conflicts against fresh revisions up to three attempts, refuses to recreate a disappeared confirmed backup and preserves local-only ordering on unchanged playlists. Worker protocol test passed locally. Run CloudConflictTest, then confirm a two-phone edit/delete cycle with a disposable group. No production data touched.

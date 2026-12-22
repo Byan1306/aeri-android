@@ -30,8 +30,16 @@ class CloudLibrary(address:String,keyText:String,private val storage:java.io.Fil
         try{out.write(blob);atomic.finishWrite(out)}catch(e:Exception){atomic.failWrite(out);throw e}
     }
     fun forget(){baseline?.let{android.util.AtomicFile(it).delete()}}
-    private data class Http(val status:Int,val data:ByteArray,val revision:String?)
-    private fun request(body:ByteArray?=null,revision:String?=null,delete:Boolean=false):Http{
+    internal data class Http(val status:Int,val data:ByteArray,val revision:String?)
+    internal fun interface Transport {
+        fun exchange(body: ByteArray?, revision: String?, delete: Boolean): Http
+    }
+    private var transport = Transport(::https)
+    internal constructor(address:String, key:String, dir:java.io.File?, service:Transport):
+        this(address,key,dir) { transport=service }
+    private fun request(body:ByteArray?=null,revision:String?=null,delete:Boolean=false) =
+        transport.exchange(body,revision,delete)
+    private fun https(body:ByteArray?=null,revision:String?=null,delete:Boolean=false):Http{
         val connection=URL(path).openConnection() as HttpsURLConnection
         try{
             connection.instanceFollowRedirects=false;connection.connectTimeout=8000;connection.readTimeout=12000
@@ -56,26 +64,40 @@ class CloudLibrary(address:String,keyText:String,private val storage:java.io.Fil
             return Http(status,bytes,connection.getHeaderField("ETag"))
         }finally{connection.disconnect()}
     }
-    private data class Remote(val revision:String?,val library:LibrarySnapshot,val raw:String?)
+    private data class Remote(val revision:String?,val library:LibrarySnapshot)
     private fun pull():Remote{
         val response=request()
-        if(response.status==404)return Remote(null,LibrarySnapshot(emptyList(),emptyList()),null)
+        if(response.status==404)return Remote(null,LibrarySnapshot(emptyList(),emptyList()))
         require(response.status==200){"Cloud read failed (HTTP ${response.status})"}
         val revision=response.revision
         require(revision!=null&&revision.matches(Regex("\"[0-9a-f]{32}\""))){"Invalid cloud revision"}
         val plain=try{CloudCipher.decrypt(response.data,key).toString(Charsets.UTF_8)}
             catch(_:javax.crypto.AEADBadTagException){throw IllegalArgumentException("Wrong encryption key or damaged backup")}
-        return Remote(revision,PortableLibrary.decode(JSONObject(plain)),plain)
+        return Remote(revision,PortableLibrary.decode(JSONObject(plain)))
     }
     fun sync(local:LibrarySnapshot):LibrarySnapshot{
-        val remote=pull()
-        val merged=CloudMerge.reconcile(if(remote.revision==null)null else previous(),local,remote.library)
-        val json=PortableLibrary.encode(merged.songs,merged.playlists).toString()
-        if(remote.raw!=null && equivalent(PortableLibrary.decode(JSONObject(json)),remote.library))return merged
-        val response=request(CloudCipher.encrypt(json.toByteArray(Charsets.UTF_8),key),remote.revision)
-        if(response.status==409||response.status==412)throw IllegalStateException("Cloud revision changed; sync again")
-        require(response.status in listOf(200,201)){"Cloud write failed (HTTP ${response.status})"}
-        return merged
+        val base = previous()
+        var seen = base != null
+        repeat(3) {
+            val remote = pull()
+            // A delete during a conflict must never turn into a fresh upload.
+            check(!seen || remote.revision != null) {
+                "Backup removed. Disconnect and reconnect to start a new backup."
+            }
+            seen = seen || remote.revision != null
+            val merged = CloudMerge.reconcile(base,local,remote.library)
+            val portable = PortableLibrary.encode(merged.songs,merged.playlists)
+            if(remote.revision != null && equivalent(PortableLibrary.decode(portable),remote.library))
+                return merged
+            val body = CloudCipher.encrypt(portable.toString().toByteArray(Charsets.UTF_8),key)
+            val response = request(body,remote.revision)
+            if(response.status == 409 || response.status == 412) return@repeat
+            require(response.status == 200 || response.status == 201) {
+                "Cloud write failed (HTTP ${response.status})"
+            }
+            return merged
+        }
+        error("Cloud changed repeatedly. Try again later.")
     }
     private fun equivalent(a:LibrarySnapshot,b:LibrarySnapshot):Boolean =
         a.songs.sortedBy{it.id}==b.songs.sortedBy{it.id} &&

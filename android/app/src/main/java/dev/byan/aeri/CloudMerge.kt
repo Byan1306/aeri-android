@@ -44,9 +44,12 @@ object CloudMerge {
             val bt=before?.tracks.orEmpty().mapNotNull(bIds::get)
             val at=a?.tracks.orEmpty().mapNotNull(lIds::get)
             val zt=z?.tracks.orEmpty().mapNotNull(rIds::get)
-            val excluded=if(before==null||a==null||z==null)emptySet() else bt.filter{it !in at||it !in zt}.toSet()
+            val excluded=if(before==null||a==null||z==null)emptySet() else {
+                val retained=at.toHashSet().apply { retainAll(zt.toHashSet()) }
+                bt.filterNot(retained::contains).toSet()
+            }
             val aPortable=at.filter(Catalog::https)
-            val order=if(before!=null&&aPortable==bt&&z!=null)zt+at else at+zt
+            val order=if(before!=null&&aPortable==bt&&z!=null&&zt!=bt)zt+at else at+zt
             val tracks=order.distinct().filterNot(excluded::contains).mapNotNull{songs[it]?.id}
             val name=if(a==null)z!!.name else if(z!=null&&before!=null&&a.name==before.name)z.name else a.name
             lists+=Playlist(id,name,tracks)

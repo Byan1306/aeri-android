@@ -362,10 +362,14 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         cloudBusy=true
         try{
             val snapshot=LibrarySnapshot(songs,playlists)
-            val result=withContext(Dispatchers.IO){client.sync(snapshot)}
+            val (base,result)=withContext(Dispatchers.IO){
+                PortableLibrary.decode(PortableLibrary.encode(snapshot.songs,snapshot.playlists)) to client.sync(snapshot)
+            }
             if(cloud!==client)return
-            val merged=CloudMerge.reconcile(PortableLibrary.decode(PortableLibrary.encode(snapshot.songs,snapshot.playlists)),LibrarySnapshot(songs,playlists),result)
-            songs=merged.songs;playlists=merged.playlists;save()
+            val merged=CloudMerge.reconcile(base,LibrarySnapshot(songs,playlists),result)
+            if(songs!=merged.songs || playlists!=merged.playlists){
+                songs=merged.songs;playlists=merged.playlists;save()
+            }
             withContext(Dispatchers.IO){client.confirm(result)}
             cloudStatus="Encrypted cloud library synced"
             if(notify)message=cloudStatus
@@ -747,10 +751,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     Button(onClick={scope.launch{syncCloud()}},enabled=!cloudBusy){Text(if(cloudBusy)"Syncing…" else "Sync now")}
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){Text("Automatic cloud sync");Text("Every two minutes while open",color=Soft,fontSize=12.sp)}
-                                        Switch(checked=cloudAuto,onCheckedChange={cloudAuto=it;cloudCredentials.automatic(it)})
+                                        Switch(enabled=!cloudBusy,checked=cloudAuto,onCheckedChange={cloudAuto=it;cloudCredentials.automatic(it)})
                                     }
                                     if(cloudStatus.isNotBlank())Text(cloudStatus,color=Soft)
-                                    TextButton(onClick={cloudAuto=false;cloud?.forget();cloud=null;cloudKey="";cloudStatus="";runCatching{cloudCredentials.clear()}.onFailure{message="Could not forget saved cloud pairing"}}){Text("Disconnect cloud")}
+                                    TextButton(enabled=!cloudBusy,onClick={cloudAuto=false;cloud?.forget();cloud=null;cloudKey="";cloudStatus="";runCatching{cloudCredentials.clear()}.onFailure{message="Could not forget saved cloud pairing"}}){Text("Disconnect cloud")}
                                     TextButton(onClick={dialog="deleteCloud"},enabled=!cloudBusy){Text("Delete encrypted cloud backup",color=MaterialTheme.colorScheme.error)}
                                 }
                             }
