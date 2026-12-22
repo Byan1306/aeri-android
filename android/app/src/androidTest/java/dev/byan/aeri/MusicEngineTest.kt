@@ -60,6 +60,7 @@ class MusicEngineTest {
             assertTrue(SourcePlayback.setRecordings(listOf(song)))
             assertEquals(song,SourcePlayback.song(song.id))
             assertFalse(SourcePlayback.setRecordings(listOf(song.copy(licenseUrl=""))))
+            assertFalse(SourcePlayback.setRecordings(listOf(song.copy(uri="https://example.org/test.ogg"))))
         } finally { SourcePlayback.clear() }
         val yt = MusicSearch.decode("test",true,
             """{"items":[{"id":{"videoId":"Abc123-_xyz"},"snippet":{"title":"A &amp; B","thumbnails":{"high":{"url":"https://i.ytimg.com/vi/Abc123-_xyz/hqdefault.jpg"}}}}]}""".toByteArray())

@@ -29,7 +29,7 @@ internal object SourcePlayback {
     /** A real, license-filtered search result is a session-only queue, not a library import. */
     @Synchronized fun setRecordings(songs: List<Song>): Boolean {
         if (songs.isEmpty() || songs.size > LIMIT || songs.any {
-            !it.id.startsWith("commons-") || !VideoLink.direct(it.uri) ||
+            !it.id.matches(Regex("commons-[1-9][0-9]*")) || !recordingUrl(it.uri) || it.offlineUri.isNotBlank() ||
                 it.licenseUrl !in setOf("https://creativecommons.org/publicdomain/zero/1.0/",
                     "https://creativecommons.org/publicdomain/mark/1.0/")
         }) return false
@@ -37,8 +37,15 @@ internal object SourcePlayback {
         recordings = songs.associateBy { it.id }
         return true
     }
+    private fun recordingUrl(url:String):Boolean = runCatching {
+        val parsed=java.net.URI(url)
+        parsed.scheme=="https" && parsed.host=="upload.wikimedia.org" && parsed.port==-1 &&
+            parsed.userInfo==null && parsed.fragment==null && parsed.rawQuery==null &&
+            parsed.path.startsWith("/wikipedia/commons/")
+    }.getOrDefault(false)
     @Synchronized fun clear() { tickets = emptyMap(); recordings = emptyMap() }
     fun ticket(id: String) = tickets[id]
+    fun recording(id:String) = recordings[id]
     fun song(id: String?) = id?.let { tickets[it]?.song ?: recordings[it] }
 }
 
@@ -50,6 +57,17 @@ internal class AeriMediaSources(
 ) : MediaSource.Factory by regular {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val uri = mediaItem.localConfiguration?.uri
+        // Search results were already verified by Commons's current file metadata.
+        // Keep them on the guarded HTTPS/OkHttp route with the identifying UA,
+        // even though their MediaItem contains a normal direct HTTPS URI.
+        val recording = SourcePlayback.recording(mediaItem.mediaId)
+        if(recording!=null && uri?.toString()==recording.uri) {
+            val guarded=ResolvingDataSource.Factory(upstream) { request ->
+                if(request.uri!=uri || !SourceHttp.allowed(request.uri.toString())) throw IOException("Recording URL refused")
+                request
+            }
+            return DefaultMediaSourceFactory(guarded).setLoadErrorHandlingPolicy(MusicLoadPolicy()).createMediaSource(mediaItem)
+        }
         if (uri?.scheme != "aerisource") return regular.createMediaSource(mediaItem)
         val ticket = SourcePlayback.ticket(mediaItem.mediaId)?.takeIf {
             it.song.id == mediaItem.mediaId && it.song.uri == uri.toString()

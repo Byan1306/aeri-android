@@ -674,7 +674,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     if(link!=null)playMatch(link) else message="Paste a YouTube song link or video ID above"
                                 },enabled=search.isNotBlank()&&!busy){Text("Play link in Aeri")}
                                 Text("Links play matching audio from your library.",color=Soft,fontSize=12.sp)
-                                TextButton(onClick={if(youtubeKey.isNotBlank())searchOnline() else dialog="youtube"},enabled=!busy&&search.isNotBlank()){Text("Search YouTube videos")}
+                                TextButton(onClick={dialog="youtube"},enabled=!busy&&search.isNotBlank()){Text("Search YouTube videos")}
                                 Text("YouTube results require independently authorized audio.",color=Soft,fontSize=12.sp)
                                 TextButton(onClick={searchOnline(youtube=false)},enabled=!busy&&search.isNotBlank()){Text("Search public-domain recordings")}
                             }
