@@ -2,7 +2,6 @@
 //! Uses the same WEB_REMIX context, user agent, visitor ID and search endpoint.
 //! This is a transport adapter only; parsing stays in the original `src/ytm.rs`.
 use std::path::PathBuf;
-use std::sync::{OnceLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
@@ -113,7 +112,7 @@ impl Api {
     }
 }
 fn first_config(html: &str, name: &str) -> Option<String> {
-    let mark = format!("\\\"{name}\\\":\\\"");
+    let mark = format!("\"{name}\":\"");
     let start = html.find(&mark)? + mark.len();
     let value = html[start..].split('"').next()?.trim();
     (!value.is_empty()).then(|| value.to_owned())
