@@ -43,7 +43,7 @@ class PlaybackService : MediaSessionService() {
             val p=engine?:return
             collectHeard(p)
             if(p.isPlaying&&android.os.SystemClock.elapsedRealtime()-lastQueuePersist>=10000L)persistQueue(p)
-            handler.postDelayed(this,1000)
+            if(p.isPlaying)handler.postDelayed(this,1000)
         }
     }
     private fun collectHeard(p:ExoPlayer){
@@ -89,7 +89,7 @@ class PlaybackService : MediaSessionService() {
             val p=engine?:return
             if(loopStart>=0 && loopEnd>loopStart && p.currentMediaItem?.mediaId==loopMediaId &&
                p.isPlaying && p.currentPosition>=loopEnd) p.seekTo(loopStart)
-            if(loopStart>=0)handler.postDelayed(this,100)
+            if(loopStart>=0)handler.postDelayed(this,if(p.isPlaying)100L else 1000L)
         }
     }
     override fun onCreate() {
@@ -103,7 +103,11 @@ class PlaybackService : MediaSessionService() {
         restoreQueue(player)
         statId=player.currentMediaItem?.mediaId
         player.addListener(object:Player.Listener{
-            override fun onIsPlayingChanged(isPlaying:Boolean){collectHeard(player);statPlaying=isPlaying;persistQueue(player)}
+            override fun onIsPlayingChanged(isPlaying:Boolean){
+                collectHeard(player);statPlaying=isPlaying;persistQueue(player)
+                handler.removeCallbacks(statsTask)
+                if(isPlaying)handler.postDelayed(statsTask,1000)
+            }
             override fun onTimelineChanged(timeline:androidx.media3.common.Timeline,reason:Int){persistQueue(player)}
             override fun onAudioSessionIdChanged(audioSessionId:Int){applyEq(eqPreset)}
             override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int){
@@ -150,7 +154,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         session=MediaSession.Builder(this,player).setSessionActivity(intent).setCallback(callback).build()
-        handler.postDelayed(statsTask,1000)
+        if(player.isPlaying)handler.postDelayed(statsTask,1000)
     }
     private fun applyEq(preset:String):Boolean{
         equalizer?.release();equalizer=null
