@@ -7,6 +7,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -30,7 +34,9 @@ class PlayerInstrumentedTest {
     @Test fun homeAndLibraryNavigation() {
         compose.onNodeWithText("Listen your way").assertIsDisplayed()
         compose.onNodeWithText("Search").performClick()
-        compose.onNodeWithText("Songs, albums, artists").assertIsDisplayed()
+        compose.onNodeWithText("Play link in Aeri").assertIsNotEnabled()
+        compose.onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("https://youtu.be/Abc123-_xyz")
+        compose.onNodeWithText("Play link in Aeri").assertIsEnabled()
         compose.onNodeWithText("Library").performClick()
         compose.onNodeWithText("Your library").assertIsDisplayed()
     }
