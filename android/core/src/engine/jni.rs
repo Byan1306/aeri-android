@@ -2,7 +2,7 @@
 //! JNI boundary for the native engine. This module owns no JVM objects.
 use jni::{
     JNIEnv,
-    objects::{JByteArray, JClass},
+    objects::{JByteArray, JClass, JString},
     sys::{jint, jlong},
 };
 use std::sync::{Arc, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering}};
@@ -104,6 +104,74 @@ impl NativeEngine {
         true
     }
 
+    pub fn load_path(&mut self, path: &std::path::Path) -> bool {
+        self.stop();
+        self.decode_stop = Arc::new(AtomicBool::new(false));
+        self.position = Arc::new(AtomicU64::new(0));
+        self.state.position_samples.store(0, Ordering::Release);
+        self.state.stopped.store(false, Ordering::Release);
+        self.state.paused.store(false, Ordering::Release);
+        self.state.error.store(false, Ordering::Release);
+        self.ring.clear();
+        let Some(mut decoder) = DecodedSource::open_path(
+            path,
+            self.position.clone(),
+            self.decode_stop.clone(),
+        ) else {
+            return false;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.tx = Some(tx);
+        let ring = self.ring.clone();
+        let state = self.state.clone();
+        let stop = self.decode_stop.clone();
+        thread::spawn(move || {
+            let mut paused = false;
+            loop {
+                while let Ok(command) = rx.try_recv() {
+                    match command {
+                        Command::Pause => paused = true,
+                        Command::Resume => paused = false,
+                        Command::Seek(ms) => {
+                            ring.clear();
+                            let _ = decoder.seek(ms);
+                        }
+                        Command::Stop => return,
+                    }
+                }
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
+                if !paused && !state.stopped.load(Ordering::Acquire) {
+                    let mut samples = [0.0f32; 4096];
+                    let mut count = 0;
+                    while count < samples.len() {
+                        let Some(sample) = decoder.next_sample() else { break };
+                        samples[count] = sample;
+                        count += 1;
+                    }
+                    ring.push(&samples[..count]);
+                    if count == 0 {
+                        state.error.store(true, Ordering::Release);
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        #[cfg(target_os = "android")]
+        {
+            self.output = super::output::android::NativeOutput::start(
+                self.ring.clone(),
+                self.state.clone(),
+            );
+            if self.output.is_none() {
+                self.state.error.store(true, Ordering::Release);
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn pause(&mut self) {
         self.state.paused.store(true, Ordering::Release);
         if let Some(tx) = &self.tx { let _ = tx.send(Command::Pause); }
@@ -158,6 +226,17 @@ pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeEngineLoad(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeEngineLoadPath(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+) -> jint {
+    let Ok(path) = env.get_string(&path) else { return 0 };
+    let Ok(path) = path.to_str() else { return 0 };
+    engine().lock().ok().is_some_and(|mut e| e.load_path(std::path::Path::new(path))) as jint
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeEngineControl(
     _env: JNIEnv,
     _class: JClass,
@@ -169,6 +248,7 @@ pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativeEngineControl(
         1 => { engine.resume(); engine.position_ms() }
         2 => { engine.stop(); 0 }
         3 => engine.position_ms(),
+        4 => engine.error() as i64,
         _ => -1,
     }
 }

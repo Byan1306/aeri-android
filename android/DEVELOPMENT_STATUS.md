@@ -71,6 +71,14 @@ Repository update verified: `grapedjuice/ytm-rs` is at `64013465633b47a557137793
 
 None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp 4.12.0 are reused.
 
+### Native route phase 1.2
+
+- Added `ProgressiveCache.kt` to stream authorized HTTPS audio into a 250 MiB temporary file with 64 KiB I/O blocks instead of retaining a complete track in JVM memory.
+- Added `NativePlaybackRoute.kt` to select the native Rust route and return explicitly to ExoPlayer on native load failure.
+- Rust `DecodedSource` now opens a seekable file or memory cursor; native seek rebuilds a Rodio/Symphonia decoder instead of retaining only a preview `Vec`.
+- `PlaybackService` now handles play, pause, seek, next, previous and stop through the native route when active, and watches native errors for ExoPlayer fallback.
+- Android compilation and physical media routes remain pending; the native route must not be reported as complete until the SDK build and device tests pass.
+
 ### Tests run
 
 - `cargo test --manifest-path android/core/Cargo.toml --locked`: passed, 66 Rust tests including memory-source seek and native ring/output tests.
@@ -93,6 +101,8 @@ None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp
 
 - Run `51004802878` (`Tests`) ended in `action_required`; no jobs were available from the returned run snapshot.
 - Run `51004802956` (`Pull request labels`) ended in `startup_failure`; no jobs started.
+- Run `51004929863` (`Tests`) on the final documentation commit ended in `action_required`; no jobs were available.
+- Run `51004923746` (`Pull request labels`) on the final documentation commit ended in `startup_failure`; no jobs started.
 - The previously known run `50994977832` remains successful at the known `7de47fd` tip, with seven jobs passed.
 
 Only `Byan1306/aeri-android:android-port`. Start from the remote branch tip, including documentation commits. No changes to main or to upstream. [Playback comparison and architecture](PLAYBACK_PARITY.md) · [Build and user guide](README.md).

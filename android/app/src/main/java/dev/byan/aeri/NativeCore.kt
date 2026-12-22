@@ -21,10 +21,13 @@ object NativeCore {
     @JvmStatic private external fun nativeValidVideoId(lo:Long,hi:Int):Boolean
     @JvmStatic private external fun nativeTickPosition(pos:Long,playing:Boolean,elapsed:Long):Long
     @JvmStatic private external fun nativeEngineLoad(data:ByteArray):Boolean
+    @JvmStatic private external fun nativeEngineLoadPath(path:String):Boolean
     @JvmStatic private external fun nativeEngineControl(command:Int):Long
     @JvmStatic private external fun nativeEngineSeek(milliseconds:Long):Boolean
     fun engineLoad(data:ByteArray):Boolean =
         loaded && runCatching{nativeEngineLoad(data)}.getOrDefault(false)
+    fun engineLoadPath(path:String):Boolean =
+        loaded && path.length<=4096 && runCatching{nativeEngineLoadPath(path)}.getOrDefault(false)
     fun enginePause():Long =
         if(loaded)runCatching{nativeEngineControl(0)}.getOrDefault(-1L)else -1L
     fun engineResume():Long =
@@ -33,6 +36,8 @@ object NativeCore {
         if(loaded)runCatching{nativeEngineControl(2)}.getOrDefault(-1L)else -1L
     fun enginePosition():Long =
         if(loaded)runCatching{nativeEngineControl(3)}.getOrDefault(-1L)else -1L
+    fun engineError():Boolean =
+        loaded && runCatching{nativeEngineControl(4)}.getOrDefault(0L)!=0L
     fun engineSeek(milliseconds:Long):Boolean =
         loaded && runCatching{nativeEngineSeek(milliseconds.coerceIn(0L,86_400_000L))}.getOrDefault(false)
     fun validVideoId(id:String):Boolean? {
