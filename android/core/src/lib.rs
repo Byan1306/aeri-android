@@ -2,6 +2,9 @@
 //! Small reusable subset of Aeri's original history.rs and jam.rs algorithms.
 //! This is not the upstream streaming engine or account backend.
 
+pub mod music_search;
+pub mod music_audio;
+
 use std::ffi::c_void;
 
 /// Original src/history.rs playback threshold.
