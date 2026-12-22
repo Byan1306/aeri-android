@@ -33,6 +33,7 @@ impl Api {
             http: reqwest::Client::new(),
         }
     }
+    pub fn locale(&self) -> crate::locale::Locale { *self.locale.read().unwrap() }
     pub fn set_locale(&self, locale: crate::locale::Locale) {
         *self.locale.write().unwrap() = locale;
     }
