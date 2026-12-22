@@ -3,19 +3,7 @@
 use serde_json::{json, Value};
 use url::Url;
 
-fn seconds(t: &str) -> Option<u32> {
-    let (mut rest, mut total) = (t, 0u32);
-    for (unit, scale) in [('h', 3600), ('m', 60), ('s', 1)] {
-        if let Some((n, after)) = rest.split_once(unit) {
-            total = total.checked_add(n.parse::<u32>().ok()?.checked_mul(scale)?)?;
-            rest = after;
-        }
-    }
-    if !rest.is_empty() {
-        total = total.checked_add(rest.parse().ok()?)?;
-    }
-    (total > 0).then_some(total)
-}
+include!(concat!(env!("OUT_DIR"), "/link_seconds.rs"));
 
 pub fn song_link(raw: &str) -> Option<Value> {
     if raw.len() > 4096 {

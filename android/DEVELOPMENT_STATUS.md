@@ -43,3 +43,6 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 - The stricter JVM JSON implementation threw on the numeric Commons offset in getString. Read it with optString, still range-check it. Pause unrelated work. Focus on a native authorized audio path and visible in-app YouTube playback. Never send a watch page to ExoPlayer.
 
 - f5c17af · fixed pagination. The rerun with Kotlin, OkHttp, the host JNI library and the live Commons service produced 6 tracks on each of two pages. Rust now parses upstream song links with start times and discards tracking parameters. Ten local Rust tests and strict Clippy passed. PlaybackRouteTest still needs Android execution.
+
+- 70a5443 · Rust song links and exact ID routing. 03517d5 completed all 7 jobs with 20 instrumented tests, [APK](https://github.com/Byan1306/aeri-android/actions/runs/50982377196/artifacts/17514818105).
+- 🟢 Host core compiles selected original desktop source functions from the full checkout via core/build.rs. 22 locked tests passed, including 10 desktop tests, and strict Clippy passed. Retain src/sources.rs, src/transfer/mod.rs and src/link.rs when building. The script uses declaration markers and fails on missing boundaries. The Android source adapter and actual playback still need integration.
