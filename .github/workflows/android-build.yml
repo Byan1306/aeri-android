@@ -4,6 +4,7 @@ on:
     branches: [android-port]
     paths:
       - 'android/**'
+      - 'src/audio/eq.rs'
       - 'src/sources.rs'
       - 'src/transfer/mod.rs'
       - 'src/link.rs'
@@ -164,7 +165,18 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=${{ inputs.live_audio == true || contains(github.event.head_commit.message, '[live audio]') }}
+          script: |
+            gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=${{ inputs.live_audio == true || contains(github.event.head_commit.message, '[live audio]') }}
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n dev.byan.aeri/.MainActivity
+            sleep 4
+            adb exec-out screencap -p > android/home-api35.png
+            test -s android/home-api35.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-screens
+          path: android/home-api35.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -195,3 +207,21 @@ jobs:
           test -s app/build/outputs/apk/release/app-release-unsigned.apk
           stat -c '%s bytes' app/build/outputs/apk/release/app-release-unsigned.apk
           grep -F 'dev.byan.aeri.NativeCore -> dev.byan.aeri.NativeCore:' app/build/outputs/mapping/release/mapping.txt
+
+      - name: Sign an optimized development copy with a disposable runner key
+        working-directory: android
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/preview.jks"
+          trap 'rm -f "$key"' EXIT
+          export PREVIEW_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$key" -alias preview -storepass:env PREVIEW_PASS -keypass:env PREVIEW_PASS -dname "CN=Aeri Development" -keyalg RSA -keysize 2048 -validity 90
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-pass env:PREVIEW_PASS --out aeri-optimized-preview.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify --verbose aeri-optimized-preview.apk
+          sha256sum aeri-optimized-preview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-optimized-preview
+          path: android/aeri-optimized-preview.apk
+          if-no-files-found: error
