@@ -19,7 +19,9 @@ class PlaybackEngineTest {
     @Test fun decodedTrackPlaysThroughMedia3() = playFixture(false)
     @Test fun desktopSourceReachesEndThroughMedia3() = playFixture(true)
 
-    private fun playFixture(source: Boolean) {
+    @Test fun desktopDashResolvesRelativeSegmentsAndDecodesAac() = playFixture(true, dash=true)
+
+    private fun playFixture(source: Boolean, dash: Boolean = false) {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
         val file=File.createTempFile("aeri-test",".wav",context.cacheDir)
@@ -37,11 +39,20 @@ class PlaybackEngineTest {
             "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}]}}"""
         var player:ExoPlayer?=null
         try {
-            val resolved=AtomicReference<String?>()
+            val resolved=java.util.concurrent.ConcurrentLinkedQueue<String>()
+            // Test-only 0.5s silent AAC. Regenerate with ffmpeg -f lavfi -i anullsrc=r=48000:cl=mono
+            // -t 0.5 -c:a aac -b:a 32000 -f dash -seg_duration 1 sample.mpd, then Base64 the m4s files.
+            val assets=instrumentation.context.assets
             val upstream=androidx.media3.datasource.DataSource.Factory {
                 androidx.media3.datasource.ByteArrayDataSource { uri ->
-                    resolved.set(uri.toString())
-                    bytes
+                    resolved.add(uri.toString())
+                    if(!dash) bytes else when(val name=uri.lastPathSegment) {
+                        "sample.mpd" -> assets.open("dash/sample.mpd").use{it.readBytes()}
+                        "init-stream0.m4s","chunk-stream0-00001.m4s" -> assets.open("dash/$name.b64").use {
+                            android.util.Base64.decode(it.readBytes(),android.util.Base64.DEFAULT)
+                        }
+                        else -> throw java.io.IOException("Unexpected segment")
+                    }
                 }
             }
             val song=if(source) kotlinx.coroutines.runBlocking {
@@ -49,7 +60,9 @@ class PlaybackEngineTest {
                     org.json.JSONObject(when {
                         url.contains("/manifest.json")->"""{"id":"test","resources":["search","stream"]}"""
                         url.contains("/search?")->"""{"tracks":[{"title":"Aeri","artist":"Test","id":"test"}]}"""
-                        url.contains("/stream/test?")->"""{"url":"https://audio.example.org/song.wav"}"""
+                        url.contains("/stream/test?")->if(dash)
+                            """{"url":"https://audio.example.org/path/sample.mpd","manifest":"dash"}"""
+                            else """{"url":"https://audio.example.org/song.wav"}"""
                         else->error("Unexpected request")
                     })
                 })
@@ -72,10 +85,13 @@ class PlaybackEngineTest {
                 engine.play()
             }
             assertTrue("ExoPlayer timed out",result.await(20,TimeUnit.SECONDS))
-            assertNull(error.get())
+            error.get()?.let { throw AssertionError("ExoPlayer failed",it) }
             instrumentation.runOnMainSync {
                 assertEquals(if(source) song.id else "commons-42",player?.currentMediaItem?.mediaId)
-                if(source) assertEquals("https://audio.example.org/song.wav",resolved.get())
+                if(dash) {
+                    assertEquals(setOf("sample.mpd","init-stream0.m4s","chunk-stream0-00001.m4s")
+                        .map { "https://audio.example.org/path/$it" }.toSet(),resolved.toSet())
+                } else if(source) assertEquals("https://audio.example.org/song.wav",resolved.peek())
                 assertEquals(500L,requireNotNull(player).duration)
             }
         } finally {
