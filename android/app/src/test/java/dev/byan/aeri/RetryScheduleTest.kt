@@ -11,6 +11,10 @@ class RetryScheduleTest {
         assertEquals(4000L, retryDelay(3, 503, "2"))
         assertNull(retryDelay(1, 503, "120"))
         assertNull(retryDelay(1, 429, "invalid"))
+        assertEquals(1000L, retryDelay(1, 408, null))
+        assertEquals(2000L, retryDelay(2, 500, null))
+        assertEquals(4000L, retryDelay(3, 502, null))
+        assertEquals(8000L, retryDelay(4, 504, null))
         for (code in listOf(301, 400, 401, 403, 404, 410, 416)) assertNull(retryDelay(1, code, null))
     }
 }

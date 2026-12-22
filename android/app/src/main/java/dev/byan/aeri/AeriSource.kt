@@ -101,8 +101,23 @@ internal object SourceHttp {
     private val metadata = client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
 
     suspend fun json(url: String): JSONObject {
-        val request = Request.Builder().url(url).header("Accept", "application/json")
-            .header("User-Agent", MusicSearch.USER_AGENT).build()
-        return JSONObject(MusicSearch.fetch(request, metadata).toString(Charsets.UTF_8))
+        var attempt = 1
+        while (true) {
+            val request = Request.Builder().url(url).header("Accept", "application/json")
+                .header("User-Agent", MusicSearch.USER_AGENT).build()
+            try {
+                val bytes = MusicSearch.fetch(request, metadata)
+                return JSONObject(bytes.toString(Charsets.UTF_8))
+            } catch (error: MusicSearch.HttpError) {
+                val delay = retryDelay(attempt, error.status, null)
+                    ?: throw error
+                kotlinx.coroutines.delay(delay)
+            } catch (error: IOException) {
+                val delay = retryDelay(attempt, null, null)
+                    ?: throw error
+                kotlinx.coroutines.delay(delay)
+            }
+            attempt++
+        }
     }
 }
