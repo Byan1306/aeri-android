@@ -17,11 +17,11 @@ Building Gradle alone on a fresh checkout omits the native engine. The APK is in
 
 ## Play on the phone without a PC
 
-- **Search → Search open audio** searches Wikimedia Commons. Try Beethoven. Select a public-domain or CC0 recording to use the native player. Check its source and license in Song options.
-- **Search → Search an Aeri PC source** uses the same add-on protocol as the desktop app. Paste a trusted, authorized HTTPS manifest URL. Search by keywords or provide a title and artist for stricter matching. Select a result to play through Media3. The server must be reachable from the phone. Use **Forget address** to clear the dialog's saved address. The playing item can still renew its own stream for the current session. No add-on is preconfigured.
-- **Search → Play link in Aeri** accepts an eligible YouTube or YouTube Music song link, or a video ID. If an exact authorized library match exists, the native player uses it. Otherwise tap Play in the visible official player. No separate YouTube Music app or API key is required for pasted links. Android System WebView and internet access are required for the embed. Leaving it stops video playback.
-- **Search → Search YouTube videos** requires your own Data API key for that session. Results use the visible official player. Availability depends on the account, region, video and embedding permissions. This build does not extract YouTube audio or play embedded videos in the background.
-- **Home → Import music** uses Android's document picker. Direct audio links and catalogs should be permanent URLs you can store and sync. Use the add-on route for expiring credentials.
+- **Home → Import music** opens the system document picker. Select files you may play. Tap a track to start playback. Direct HTTPS URLs and catalog links should be permanent addresses you can store and sync.
+- **Search → Search an Aeri PC source** uses an authorized add-on with the original source protocol. Supply a trusted public HTTPS manifest. No source is preconfigured. Select a recording or add it to the queue. Up to 50 temporary tickets stay in process memory. Forget address clears the search field. Active tickets retain the information needed to renew playback during the session.
+- **Search → Play link in Aeri** reads a song ID and timestamp. Playback requires an explicit matching video ID on audio you have the right to play. The optional YouTube Data API search requires your own session key and returns metadata only. There is no streaming fallback for missing matches.
+- **Now playing → EQ** offers the desktop presets and ten band sliders. Apply saves the manual curve. Select Off to return to the original signal. The primary route is Media3 with a Rust PCM processor. The separate Rodio/AAudio test path is limited to short recordings.
+- **Settings → Themes** selects a desktop preset. The mobile shell reads some colors, fonts and radii. See [feature status](PARITY_MATRIX.md) and [settings](SETTINGS_MATRIX.md) for remaining work.
 
 Experimental PC control is available via the separately started [TLS bridge](companion/README.md). It uses the original desktop's remote commands, pairs with a certificate fingerprint and a per-process random token, and does not stream audio. The portable-library protocol below transfers metadata separately.
 
@@ -47,11 +47,15 @@ Development branch only. The original desktop app remains untouched. Full provid
 
 Catalog tracks may alternatively supply `lyricsUrl` pointing to a permitted HTTPS text/LRC file; opening the Lyrics panel fetches it only if no local lyrics are present. Upstream desktop history exports (JSON lines) can be imported in Settings; matched tracks' counts and last-listened dates merge idempotently by maximum. The playback service applies the desktop listening threshold (at least half the track or four minutes, excluding tracks shorter than 30 seconds) independently of whether the UI is foregrounded. Queue and position are restored without autoplay. Phone-to-PC handoff is available only when the same matched track is already loaded on the desktop.
 
-## Optional Jamendo search
+## Existing libraries
 
-The Search tab also supports the official Jamendo v3 read-only tracks API. Create an application at https://developer.jamendo.com/ and enter your client ID in the app (not in this public repository). It is held in memory. Search results use the stream URL, artist and track attribution, images, available lyrics and the track's license link. Downloads use the separate download URL **only** if the API explicitly allows them. Respect Jamendo's API terms and each track's license. This is an alternative catalog; it does not include the YouTube Music catalog or sync a YouTube account. Provider responses are tested with fixtures; live search needs a valid client ID. The app does not use the documentation's test-only ID for production.
+The independent Commons and Jamendo search controls and automatic embedded video fallback have been retired. Existing library entries, license links and downloaded files remain in place. The public-domain sample in live instrumentation is a test recording only.
 
-API references: https://developer.jamendo.com/v3.0/tracks and https://developer.jamendo.com/v3.0/authentication.
+## Install a development build
+
+Open the [current build report](DEVELOPMENT_STATUS.md). Download either the development artifact or the smaller R8 preview, extract the ZIP and open the APK on the phone. Both use package `dev.byan.aeri`. These are different temporary signing identities. Back up your library before switching builds. If Android rejects an update, preserve the old installation until your data is backed up. Local document permissions and offline files may need to be restored separately.
+
+For device acceptance use [the A35 checklist](A35_ACCEPTANCE.md). Production signing is separate from preview verification.
 
 ## Publisher signing (not a published release)
 Android release signing is configured when all four environment variables are provided on the publisher's private build machine: `AERI_KEYSTORE` (absolute keystore path), `AERI_STORE_PASSWORD`, `AERI_KEY_ALIAS`, and `AERI_KEY_PASSWORD`. Do not commit the keystore or secrets; keep a secure backup. Create the keystore in Android Studio on your own machine. With those variables set privately, run `gradle :app:assembleRelease :app:bundleRelease` and verify the result with Android SDK `apksigner verify --verbose`. Builds without those variables remain unsigned release builds; debug APKs are signed by the standard development key only. See https://developer.android.com/build/building-cmdline for signing instructions. Do not publish this development branch as a final release.
@@ -62,7 +66,7 @@ Configure one or both addresses of the same PC bridge: Wi-Fi LAN and a private V
 
 ## Original Rust desktop catalog bridge (optional)
 
-A matching fork desktop build can serve a bounded metadata-only search using its existing Aeri Rust search parser through the private, paired bridge. Use Play in Aeri for an authorized local match or the visible embedded player. The separate PC queue actions control desktop playback. It never exports credentials or media URLs. Both catalog flags must be opted into; review service authorization before enabling. See [desktop catalog setup](companion/README.md). Full standalone native YouTube Music streaming and account-level sync remain unimplemented. Jam protocol interoperability is described below.
+A matching fork desktop build can serve a bounded metadata-only search using its existing Aeri Rust search parser through the private, paired bridge. Use Play in Aeri for an authorized local match. The separate PC queue actions control desktop playback. It never exports credentials or media URLs. Both catalog flags must be opted into; review service authorization before enabling. See [desktop catalog setup](companion/README.md). Full standalone native YouTube Music streaming and account-level sync remain unimplemented. Jam protocol interoperability is described below.
 
 ## Cloud library, Jam and Rust extraction
 
