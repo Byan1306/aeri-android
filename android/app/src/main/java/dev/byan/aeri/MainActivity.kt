@@ -92,6 +92,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var listId by remember { mutableStateOf<String?>(null) }
     var online by remember { mutableStateOf<MusicSearch.Page?>(null) }
     var embedded by remember { mutableStateOf<VideoLink?>(null) }
+    var sourceAddress by remember { mutableStateOf("") }
     var youtubeKey by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf("") }
@@ -154,7 +155,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var loopB by remember { mutableLongStateOf(-1) }
     var eqName by remember { mutableStateOf("off") }
     var sleepMinutes by remember { mutableIntStateOf(0) }
-    val current=songs.find{it.id==currentId}
+    val current=songs.find{it.id==currentId}?:SourcePlayback.song(currentId)
     LaunchedEffect(currentId){loopA=-1;loopB=-1}
     fun effect(command:String,args:Bundle,onSuccess:()->Unit){
         val p=player?:return
@@ -432,7 +433,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 duration=player.duration.takeUnless{it==C.TIME_UNSET}?.coerceAtLeast(0)?:0
                 queue=List(player.mediaItemCount){player.getMediaItemAt(it).mediaId}
                 shuffle=player.shuffleModeEnabled;repeat=player.repeatMode;speed=player.playbackParameters.speed
-                player.playerError?.let{message=it.message?:"Playback failed"}
+                player.playerError?.let{message=if(SourcePlayback.song(currentId)!=null)"Source playback failed. Try searching again." else it.message?:"Playback failed"}
             }
         }
         val listener=object:Player.Listener {
@@ -600,7 +601,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     Row(verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={full=false}){Icon(Icons.Filled.KeyboardArrowDown,"Close player")}
                         Text("NOW PLAYING",fontSize=11.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
-                        IconButton(onClick={update(s.copy(favorite=!s.favorite))}){Icon(if(s.favorite)Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,"Favorite",tint=accent)}
+                        if(SourcePlayback.song(s.id)==null)IconButton(onClick={update(s.copy(favorite=!s.favorite))}){Icon(if(s.favorite)Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,"Favorite",tint=accent)}
                     }
                     TabRow(selectedTabIndex=panel,containerColor=Color.Transparent){listOf("Cover","Lyrics","Queue").forEachIndexed{i,label->Tab(selected=panel==i,onClick={panel=i},text={Text(label)})}}
                     Box(Modifier.weight(1f).fillMaxWidth().padding(vertical=16.dp),contentAlignment=Alignment.Center){
@@ -619,7 +620,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         Text(styled,fontSize=if(i==active)27.sp else 21.sp,color=if(i==active)accent else Soft.copy(alpha=.65f),fontWeight=if(i==active)FontWeight.Bold else FontWeight.Normal,modifier=Modifier.fillMaxWidth().clickable{player?.seekTo(line.timeMs)})}
                                 }
                             }
-                            else -> LazyColumn{itemsIndexed(queue){i,id->songs.find{it.id==id}?.let{track->Row(verticalAlignment=Alignment.CenterVertically){SongRow(track,accent,Modifier.weight(1f),{player?.seekTo(i,0)},{editSong=track;dialog="song"});IconButton(onClick={if(i>0)player?.moveMediaItem(i,i-1)},enabled=i>0){Icon(Icons.Filled.KeyboardArrowUp,"Move up")};IconButton(onClick={player?.removeMediaItem(i)}){Icon(Icons.Filled.Close,"Remove from queue")}}}}}
+                            else -> LazyColumn{itemsIndexed(queue){i,id->(songs.find{it.id==id}?:SourcePlayback.song(id))?.let{track->Row(verticalAlignment=Alignment.CenterVertically){SongRow(track,accent,Modifier.weight(1f),{player?.seekTo(i,0)},{editSong=track;dialog="song"});IconButton(onClick={if(i>0)player?.moveMediaItem(i,i-1)},enabled=i>0){Icon(Icons.Filled.KeyboardArrowUp,"Move up")};IconButton(onClick={player?.removeMediaItem(i)}){Icon(Icons.Filled.Close,"Remove from queue")}}}}}
                         }
                     }
                     Text(s.title,fontSize=27.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(s.artist,fontSize=16.sp,color=Soft)
@@ -696,6 +697,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 }
                                 if(page.next!=null)item{OutlinedButton(onClick={searchOnline(page.youtube,true)},enabled=!busy){Text("Next page")}}
                             }
+                            item{OutlinedButton(onClick={dialog="source"},enabled=player!=null&&!busy&&jam==null){Text("Search an Aeri PC source")}}
                             item{OutlinedButton(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}}
                             item{
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -938,6 +940,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
             }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken,desktopVpnAddress)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog="";syncStatus="";autoSync=false}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
+            "source"->SourceDialog(search,sourceAddress,{sourceAddress=it},{dialog=""}){ticket->
+                dialog=""
+                if(player!=null && jam==null){
+                    SourcePlayback.active=ticket
+                    play(ticket.song,listOf(ticket.song))
+                }else message="Leave Jam and reconnect to the player to use this source"
+            }
             "youtube"->AlertDialog(onDismissRequest={dialog=""},title={Text("YouTube music videos")},text={Column{
                 Text("Use your YouTube Data API key for this session. Play eligible videos inside Aeri. Pasting a link requires no API key.")
                 OutlinedTextField(youtubeKey,{youtubeKey=it.take(128)},singleLine=true,label={Text("API key")},
@@ -993,7 +1002,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         Column(Modifier.weight(1f).padding(start=12.dp)){Text(song.title,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis);Text(song.artist,color=Soft,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
         if(song.offlineUri.isNotBlank())Icon(Icons.Filled.CheckCircle,"Available offline",tint=accent,modifier=Modifier.size(17.dp))
         if(song.favorite)Icon(Icons.Filled.Favorite,"Favorite",tint=accent,modifier=Modifier.size(17.dp))
-        IconButton(onClick=onMenu){Icon(Icons.Filled.MoreVert,"Song options")}
+        if(SourcePlayback.song(song.id)==null)IconButton(onClick=onMenu){Icon(Icons.Filled.MoreVert,"Song options")}
     }
 }
 @Composable private fun Art(song:Song,modifier:Modifier,accent:Color){

@@ -56,6 +56,8 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-dash:1.8.0")
+    implementation("androidx.media3:media3-datasource-okhttp:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

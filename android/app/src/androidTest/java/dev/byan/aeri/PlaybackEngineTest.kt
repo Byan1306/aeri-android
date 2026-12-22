@@ -14,8 +14,12 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackEngineTest {
-    @Test fun decodedTrackPlaysThroughMedia3() {
+    @Test fun decodedTrackPlaysThroughMedia3() = playFixture(false)
+    @Test fun desktopSourceReachesEndThroughMedia3() = playFixture(true)
+
+    private fun playFixture(source: Boolean) {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         val context=instrumentation.targetContext
         val file=File.createTempFile("aeri-test",".wav",context.cacheDir)
@@ -33,10 +37,29 @@ class PlaybackEngineTest {
             "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}]}}"""
         var player:ExoPlayer?=null
         try {
-            val song=MusicSearch.decode("test",false,data.toByteArray()).audio.single()
+            val resolved=AtomicReference<String?>()
+            val upstream=androidx.media3.datasource.DataSource.Factory {
+                androidx.media3.datasource.ByteArrayDataSource { uri ->
+                    resolved.set(uri.toString())
+                    bytes
+                }
+            }
+            val song=if(source) kotlinx.coroutines.runBlocking {
+                val client=AeriSource(fetch={url->
+                    org.json.JSONObject(when {
+                        url.contains("/manifest.json")->"""{"id":"test","resources":["search","stream"]}"""
+                        url.contains("/search?")->"""{"tracks":[{"title":"Aeri","artist":"Test","id":"test"}]}"""
+                        url.contains("/stream/test?")->"""{"url":"https://audio.example.org/song.wav"}"""
+                        else->error("Unexpected request")
+                    })
+                })
+                val ticket=client.prepare(client.search("https://example.org","Aeri").single())
+                SourcePlayback.active=ticket
+                ticket.song
+            } else MusicSearch.decode("test",false,data.toByteArray()).audio.single()
                 .copy(offlineUri=android.net.Uri.fromFile(file).toString())
             instrumentation.runOnMainSync {
-                val engine=ExoPlayer.Builder(context).build()
+                val engine=ExoPlayer.Builder(context).setMediaSourceFactory(AeriMediaSources(context,upstream)).build()
                 player=engine
                 engine.addListener(object:Player.Listener {
                     override fun onPlayerError(e:PlaybackException){error.set(e);result.countDown()}
@@ -51,11 +74,13 @@ class PlaybackEngineTest {
             assertTrue("ExoPlayer timed out",result.await(20,TimeUnit.SECONDS))
             assertNull(error.get())
             instrumentation.runOnMainSync {
-                assertEquals("commons-42",player?.currentMediaItem?.mediaId)
+                assertEquals(if(source) song.id else "commons-42",player?.currentMediaItem?.mediaId)
+                if(source) assertEquals("https://audio.example.org/song.wav",resolved.get())
                 assertEquals(500L,requireNotNull(player).duration)
             }
         } finally {
             instrumentation.runOnMainSync {player?.release()}
+            SourcePlayback.active=null
             file.delete()
         }
     }
