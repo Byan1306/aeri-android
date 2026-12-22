@@ -1,0 +1,57 @@
+name: Sign Android release candidate (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Enter SIGN to build an unreleased candidate; does not create a GitHub Release'
+        required: true
+permissions:
+  contents: read
+jobs:
+  release:
+    if: inputs.confirmation == 'SIGN' && github.ref == 'refs/heads/android-port'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: aeri-release-signing
+    env:
+      AERI_CLOUD_URL: ${{ vars.AERI_CLOUD_URL }}
+      AERI_STORE_PASSWORD: ${{ secrets.AERI_STORE_PASSWORD }}
+      AERI_KEY_ALIAS: ${{ secrets.AERI_KEY_ALIAS }}
+      AERI_KEY_PASSWORD: ${{ secrets.AERI_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.2.12479018 build-tools;35.0.0 platforms;android-35'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Restore publisher key temporarily
+        env:
+          AERI_KEYSTORE_BASE64: ${{ secrets.AERI_KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$AERI_KEYSTORE_BASE64"
+          printf '%s' "$AERI_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/aeri-release.jks"
+          test -s "$RUNNER_TEMP/aeri-release.jks"
+          echo "AERI_KEYSTORE=$RUNNER_TEMP/aeri-release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Compile, test and verify signature
+        run: bash android/scripts/build-release.sh
+      - name: Delete key from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aeri-release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-candidate-not-approved-for-release
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 7
