@@ -11,6 +11,15 @@ for row in "aarch64-linux-android arm64-v8a aarch64-linux-android26-clang" "armv
     rustup target add "$target"
     var="CARGO_TARGET_$(echo "$target" | tr '[:lower:]-' '[:upper:]_')_LINKER"
     env "$var=$bin/$clang" cargo build --manifest-path core/Cargo.toml --locked --release --target "$target"
+    library="core/target/$target/release/libaeri_core.so"
+    "$bin/llvm-readelf" -lW "$library" | awk '
+        $1 == "LOAD" { seen=1; if ($NF != "0x4000" && $NF != "0x10000") bad=1 }
+        END { exit (!seen || bad) }
+    '
+    "$bin/llvm-nm" -D "$library" > "core/target/$target/exports.txt"
+    for method in nativePage nativePreset nativePcm nativePreview; do
+        grep -F "Java_dev_byan_aeri_NativeCore_$method" "core/target/$target/exports.txt"
+    done
     mkdir -p "app/src/main/jniLibs/$abi"
-    cp "core/target/$target/release/libaeri_core.so" "app/src/main/jniLibs/$abi/"
+    cp "$library" "app/src/main/jniLibs/$abi/"
 done

@@ -23,6 +23,11 @@ fn read(name: &str) -> String {
 }
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        // r27 defaults to 4 KiB pages. Align the shared library for both page sizes.
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-z,common-page-size=16384");
+    }
     let s = read("sources.rs");
     let transfer = read("transfer/mod.rs");
     let link = read("link.rs");

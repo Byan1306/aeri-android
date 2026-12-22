@@ -227,9 +227,50 @@ jobs:
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" sign --ks "$key" --ks-pass env:PREVIEW_PASS --out aeri-optimized-preview.apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$signer" verify --verbose aeri-optimized-preview.apk
-          sha256sum aeri-optimized-preview.apk
+          align="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+          "$align" -c -P 16 4 aeri-optimized-preview.apk
+          # Preserve every resource and DEX file. Only strip other ABIs from
+          # an unsigned copy and re-align it before applying the same signer.
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/arm64.zip"
+          zip -q -d "$RUNNER_TEMP/arm64.zip" 'lib/armeabi-v7a/*' 'lib/x86/*' 'lib/x86_64/*'
+          "$align" -P 16 -f 4 "$RUNNER_TEMP/arm64.zip" "$RUNNER_TEMP/aligned.apk"
+          "$signer" sign --ks "$key" --ks-pass env:PREVIEW_PASS --out aeri-arm64-preview.apk "$RUNNER_TEMP/aligned.apk"
+          "$signer" verify --verbose aeri-arm64-preview.apk
+          "$align" -c -P 16 4 aeri-arm64-preview.apk
+          unzip -Z1 aeri-arm64-preview.apk | grep -Fx 'lib/arm64-v8a/libaeri_core.so'
+          sha256sum aeri-optimized-preview.apk aeri-arm64-preview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-preview
+          path: android/aeri-arm64-preview.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: android-optimized-preview
           path: android/aeri-optimized-preview.apk
+          if-no-files-found: error
+      - name: Enable KVM for the R8 launch check
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and open the signed optimized APK
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install android/aeri-optimized-preview.apk
+            adb shell am start -W -n dev.byan.aeri/.MainActivity
+            sleep 5
+            adb shell uiautomator dump /sdcard/aeri-home.xml
+            adb pull /sdcard/aeri-home.xml android/aeri-home.xml
+            grep -Fq 'Import music' android/aeri-home.xml
+            adb exec-out screencap -p > android/optimized-home.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: optimized-launch
+          path: android/optimized-home.png
           if-no-files-found: error
