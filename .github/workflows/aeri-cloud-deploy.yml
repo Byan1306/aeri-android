@@ -1,0 +1,30 @@
+name: Deploy encrypted cloud storage (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY to confirm hosting is configured and authorized"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    if: inputs.confirm == 'DEPLOY'
+    runs-on: ubuntu-latest
+    environment: aeri-cloud
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test worker.test.mjs
+        working-directory: android/cloud
+      - name: Deploy authorized cloud service
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: android/cloud
+          command: deploy
