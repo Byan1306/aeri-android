@@ -93,6 +93,7 @@ impl OutputState {
 pub mod android {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use std::sync::Arc;
 
     pub struct NativeOutput {
         _stream: cpal::Stream,
@@ -103,7 +104,7 @@ pub mod android {
             let device = cpal::default_host().default_output_device()?;
             let config = cpal::StreamConfig {
                 channels: 2,
-                sample_rate: cpal::SampleRate(48_000),
+                sample_rate: 48_000,
                 buffer_size: cpal::BufferSize::Default,
             };
             let stream = device.build_output_stream(

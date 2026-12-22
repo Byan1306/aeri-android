@@ -17,12 +17,6 @@ import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 const val SLEEP_COMMAND="dev.byan.aeri.SLEEP"
 const val LOOP_COMMAND="dev.byan.aeri.LOOP"
@@ -32,8 +26,6 @@ const val EQ_COMMAND="dev.byan.aeri.EQ"
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var engine: ExoPlayer? = null
-    @Volatile private var nativeActive=false
-    private val nativeScope=CoroutineScope(SupervisorJob()+Dispatchers.Main)
     private var equalizer: Equalizer? = null
     private val handler=Handler(Looper.getMainLooper())
     private var loopStart:Long=-1
@@ -50,11 +42,6 @@ class PlaybackService : MediaSessionService() {
     private val statsTask=object:Runnable{
         override fun run(){
             val p=engine?:return
-            if(nativeActive&&NativeCore.engineError()){
-                nativeActive=false
-                p.prepare()
-                p.play()
-            }
             collectHeard(p)
             if(p.isPlaying&&android.os.SystemClock.elapsedRealtime()-lastQueuePersist>=10000L)persistQueue(p)
             if(p.isPlaying)handler.postDelayed(this,1000)
@@ -142,22 +129,6 @@ class PlaybackService : MediaSessionService() {
                 statId=mediaItem?.mediaId;statHeard=0;statCounted=false;statClock=android.os.SystemClock.elapsedRealtime()
                 persistQueue(player)
                 if(mediaItem?.mediaId!=loopMediaId){loopStart=-1;loopEnd=-1;loopMediaId=null;handler.removeCallbacks(loopTask)}
-                nativeActive=false
-                val uri=mediaItem?.localConfiguration?.uri?.toString().orEmpty()
-                if(VideoLink.direct(uri)){
-                    nativeScope.launch {
-                        val route=withContext(Dispatchers.IO){
-                            NativePlaybackRoute.load(applicationContext,player,uri)
-                        }
-                        if(route.engine==NativePlaybackRoute.Engine.NATIVE){
-                            nativeActive=true
-                            player.pause()
-                        }else{
-                            nativeActive=false
-                            player.prepare()
-                        }
-                    }
-                }
             }
         })
         val intent=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
@@ -170,26 +141,6 @@ class PlaybackService : MediaSessionService() {
                     .add(SessionCommand(LOOP_COMMAND,Bundle.EMPTY))
                     .add(SessionCommand(EQ_COMMAND,Bundle.EMPTY)).build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
-            }
-            override fun onPlay(session:MediaSession,controller:MediaSession.ControllerInfo){
-                NativePlaybackRoute.play(player,nativeActive)
-            }
-            override fun onPause(session:MediaSession,controller:MediaSession.ControllerInfo){
-                NativePlaybackRoute.pause(player,nativeActive)
-            }
-            override fun onSeekTo(session:MediaSession,controller:MediaSession.ControllerInfo,positionMs:Long){
-                NativePlaybackRoute.seek(player,nativeActive,positionMs)
-            }
-            override fun onSeekToNextMediaItem(session:MediaSession,controller:MediaSession.ControllerInfo){
-                NativePlaybackRoute.stop(player,nativeActive)
-                player.seekToNextMediaItem()
-            }
-            override fun onSeekToPreviousMediaItem(session:MediaSession,controller:MediaSession.ControllerInfo){
-                NativePlaybackRoute.stop(player,nativeActive)
-                player.seekToPreviousMediaItem()
-            }
-            override fun onStop(session:MediaSession,controller:MediaSession.ControllerInfo){
-                NativePlaybackRoute.stop(player,nativeActive)
             }
             override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):com.google.common.util.concurrent.ListenableFuture<SessionResult>{
                 val success=if(controller.packageName!=packageName)false else when(customCommand.customAction){
@@ -257,7 +208,6 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession?=session
     override fun onDestroy() {
         engine?.let{collectHeard(it);persistQueue(it)}
-        nativeScope.cancel()
         NativeCore.engineStop()
         handler.removeCallbacksAndMessages(null)
         equalizer?.release();equalizer=null

@@ -76,7 +76,8 @@ None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp
 - Added `ProgressiveCache.kt` to stream authorized HTTPS audio into a 250 MiB temporary file with 64 KiB I/O blocks instead of retaining a complete track in JVM memory.
 - Added `NativePlaybackRoute.kt` to select the native Rust route and return explicitly to ExoPlayer on native load failure.
 - Rust `DecodedSource` now opens a seekable file or memory cursor; native seek rebuilds a Rodio/Symphonia decoder instead of retaining only a preview `Vec`.
-- `PlaybackService` now handles play, pause, seek, next, previous and stop through the native route when active, and watches native errors for ExoPlayer fallback.
+- Media3 `MediaSession.Callback` does not expose play/pause/seek overrides for this integration; the prior unverified callback methods were removed.
+- ExoPlayer remains the only active `MediaSession` player. Native route selection and fallback helpers exist but are not yet switched as a real `SimpleBasePlayer` implementation.
 - Android compilation and physical media routes remain pending; the native route must not be reported as complete until the SDK build and device tests pass.
 
 ### Tests run
