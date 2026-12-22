@@ -1,67 +1,70 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.byan.aeri
 
-import android.text.Html
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.resume
 
+/** Android DTO and transport boundary for Aeri's original Rust catalog.
+ * A catalog response is metadata, never an authorization to stream its audio. */
 internal object MusicSearch {
     const val USER_AGENT = "AeriAndroid/0.1 (https://github.com/Byan1306/aeri-android)"
-    data class Page(val query: String, val youtube: Boolean,
-                    val audio: List<Song> = emptyList(), val videos: List<DesktopTrack> = emptyList(),
-                    val next: String? = null)
-    class ProviderBusy : IOException()
-    class HttpError(val status: Int) : IOException()
+    enum class Category(val wire:String,val label:String) {
+        SONGS("songs","Songs"), TOP("top","Top result"), VIDEOS("videos","Videos"),
+        ARTISTS("artists","Artists"), ALBUMS("albums","Albums"), PLAYLISTS("playlists","Playlists"),
+        COMMUNITY("community","Community playlists"), PODCASTS("podcasts","Podcasts"), EPISODES("episodes","Episodes")
+    }
+    data class Link(val name:String,val id:String?)
+    data class Thumb(val url:String,val width:Int,val height:Int)
+    data class Track(val id:String,val title:String,val artists:List<Link>,val album:Link?,
+                     val duration:Int?,val thumbs:List<Thumb>,val video:Boolean,val musicVideo:Boolean,
+                     val explicit:Boolean,val plays:Long?,val trackNr:Int?,val standsFor:String?) {
+        val artist get()=artists.joinToString(", "){it.name}
+        val artwork get()=art(thumbs)
+        /** No title-based or fuzzy catalog substitution. Explicit ID association only. */
+        fun authorized(songs:List<Song>):Song? = VideoLink(id).authorized(songs)
+    }
+    data class Card(val title:String,val subtitle:String,val thumbs:List<Thumb>,val type:String,
+                    val id:String,val track:Track?,val links:List<Link>,val albumId:String?,val round:Boolean) {
+        val artwork get()=art(thumbs)
+    }
+    data class Page(val query:String,val category:Category,val tracks:List<Track>,
+                    val cards:List<Card>,val top:Card?,val spelling:Pair<String,String>?,val next:String?) {
+        fun playableQueue(library:List<Song>):List<Song> =
+            (listOfNotNull(top?.track)+tracks).mapNotNull{it.authorized(library)}.distinctBy{it.id}
+    }
+
+    class NotAuthorized : IllegalStateException("YouTube Music catalog access is not authorized in this build.")
+    class HttpError(val status: Int, val retryAfter: String? = null) : IOException()
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
 
-    internal fun request(query: String, key: String?, cursor: String?, locale: Locale): Request {
-        require(query.isNotBlank() && query.length <= 200)
-        val request = Request.Builder().header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
-        val url = if (key == null) {
-            "https://commons.wikimedia.org/w/api.php".toHttpUrl().newBuilder().apply {
-                addQueryParameter("action","query")
-                addQueryParameter("format","json")
-                addQueryParameter("formatversion","2")
-                addQueryParameter("generator","search")
-                addQueryParameter("gsrsearch","$query filetype:audio")
-                addQueryParameter("gsrnamespace","6")
-                addQueryParameter("gsrlimit","12")
-                addQueryParameter("prop","imageinfo")
-                addQueryParameter("iiprop","url|mime|extmetadata")
-                addQueryParameter("iiextmetadatafilter","LicenseShortName|Artist|Copyrighted")
-                if (cursor != null) {
-                    require(cursor.toInt() in 1..10000)
-                    addQueryParameter("gsroffset",cursor)
-                    addQueryParameter("continue","gsroffset||")
-                }
-            }
-        } else {
-            require(key.matches(Regex("[A-Za-z0-9_-]{10,128}")))
-            request.header("X-Goog-Api-Key",key)
-            "https://youtube.googleapis.com/youtube/v3/search".toHttpUrl().newBuilder().apply {
-                addQueryParameter("part","snippet")
-                addQueryParameter("type","video")
-                addQueryParameter("videoCategoryId","10")
-                addQueryParameter("videoEmbeddable","true")
-                addQueryParameter("videoSyndicated","true")
-                addQueryParameter("maxResults","20")
-                addQueryParameter("q",query)
-                if (locale.country.length == 2) addQueryParameter("regionCode",locale.country)
-                if (locale.language.length == 2) addQueryParameter("relevanceLanguage",locale.language)
-                if (cursor != null) addQueryParameter("pageToken",cursor)
-            }
+    // No default endpoint: InnerTube is not a documented public search API.
+    // Only a publisher-configured service expressly authorized to provide the
+    // original catalog response may supply it. Never fall back to another catalog.
+    fun request(endpoint:String, category:Category, body:JSONObject):Request {
+        if(endpoint.isBlank()) throw NotAuthorized()
+        require(SourceHttp.allowed(endpoint)){"Invalid authorized catalog endpoint"}
+        val url=java.net.URI(endpoint)
+        require(url.rawQuery==null && url.fragment==null && url.port in listOf(-1,443))
+        val host=url.host.lowercase(java.util.Locale.ROOT).trimEnd('.')
+        require(listOf("youtube.com","youtu.be","googlevideo.com","googleapis.com").none{
+            host==it || host.endsWith("."+it)
+        }) {
+            "Private provider endpoints are not supported"
         }
-        return request.url(url.build()).build()
+        val envelope=JSONObject().put("category",category.wire).put("request",body)
+        return Request.Builder().url(endpoint)
+            .header("Accept","application/json").header("User-Agent",USER_AGENT)
+            .post(envelope.toString().toRequestBody("application/json".toMediaType())).build()
     }
 
     internal suspend fun fetch(request: Request, transport: OkHttpClient = client): ByteArray = suspendCancellableCoroutine { continuation ->
@@ -72,9 +75,8 @@ internal object MusicSearch {
             override fun onResponse(call: Call, response: Response) {
                 val data = try {
                     response.use {
-                        if (!it.isSuccessful) throw HttpError(it.code)
+                        if (!it.isSuccessful) throw HttpError(it.code, it.header("Retry-After"))
                         val source = requireNotNull(it.body).source()
-                        // Bound the decompressed response, including chunked transfers.
                         require(!source.request(2097153L))
                         source.readByteArray()
                     }
@@ -87,42 +89,67 @@ internal object MusicSearch {
         })
     }
 
-    private fun plain(value: String) = Html.fromHtml(value, Html.FROM_HTML_MODE_COMPACT)
-        .toString().trim().take(512)
+    private fun core(op:String,category:Category, data:JSONObject):JSONObject =
+        NativeCore.page(NativeCore.Format.AERI,data.put("op",op).put("category",category.wire).toString().toByteArray())
 
-    internal fun decode(query: String, youtube: Boolean, bytes: ByteArray): Page {
-        val format = if (youtube) NativeCore.Format.YOUTUBE else NativeCore.Format.COMMONS
-        val page = NativeCore.page(format, bytes)
-        if (page.optBoolean("busy")) throw ProviderBusy()
-        val tracks = page.getJSONArray("tracks")
-        fun token(name: String) = if (page.isNull(name)) null else
-            page.optString(name).takeIf { it.length in 1..1024 }
-        if (youtube) {
-            val results = DesktopCatalog.parse(page).map { it.copy(title=plain(it.title),artist=plain(it.artist)) }
-            return Page(query,true,videos=results,next=token("continuation"))
-        }
-        val results = List(tracks.length()) { i ->
-            val row = tracks.getJSONObject(i)
-            Song(row.getString("id"),row.getString("title"),
-                plain(row.getString("artist")).ifBlank { "Wikimedia Commons" },
-                row.getString("uri"),sourceUrl=row.getString("source"),licenseUrl=row.getString("license"))
-        }.distinctBy { it.id }
-        return Page(query,false,audio=results,next=token("offset")?.takeIf { it.toIntOrNull() in 1..10000 })
+    fun plan(query:String,category:Category,cursor:String?):JSONObject =
+        core("plan",category,JSONObject().put("query",query).put("continuation",cursor))
+
+    private fun JSONObject.stringOrNull(key:String):String? =
+        if(isNull(key)) null else optString(key).takeIf{it.isNotEmpty()}
+    private fun JSONObject.objects(key:String):List<JSONObject> =
+        getJSONArray(key).let{array-> List(array.length()){array.getJSONObject(it)}}
+    private fun link(row:JSONObject)=Link(row.getString("name"),row.stringOrNull("id"))
+    private fun thumbs(row:JSONObject)=row.objects("thumbs").map{
+        Thumb(it.getString("url"),it.getInt("width"),it.getInt("height"))
+    }
+    private fun art(thumbs:List<Thumb>):String =
+        thumbs.filter { thumb ->
+            runCatching {
+                val u=java.net.URI(thumb.url)
+                val h=u.host ?: return@runCatching false
+                u.scheme=="https" && u.userInfo==null && u.port in listOf(-1,443) &&
+                    listOf("googleusercontent.com","ggpht.com","ytimg.com").any{h==it||h.endsWith("."+it)}
+            }.getOrDefault(false)
+        }.minByOrNull { if(it.width>=120) it.width else Int.MAX_VALUE-it.width }?.url.orEmpty()
+    private fun track(row:JSONObject):Track {
+        require(DesktopCatalog.validId(row.getString("id")))
+        return Track(row.getString("id"),row.getString("title"),row.objects("artists").map(::link),
+            row.optJSONObject("album")?.let(::link), row.optInt("duration",-1).takeIf{it>=0},
+            thumbs(row),row.optBoolean("video"),row.optBoolean("music_video"),row.optBoolean("explicit"),
+            row.optLong("plays",-1).takeIf{it>=0},row.optInt("track_nr",-1).takeIf{it>=0},row.stringOrNull("stands_for"))
+    }
+    private fun card(row:JSONObject):Card {
+        val target=row.getJSONObject("target")
+        val type=target.keys().asSequence().single()
+        val song=if(type=="Song")track(target.getJSONObject(type)) else null
+        return Card(row.getString("title"),row.getString("subtitle"),thumbs(row),type,
+            song?.id?:target.getString(type),song,row.objects("links").map(::link),row.stringOrNull("album"),row.getBoolean("round"))
+    }
+    fun decode(query:String,category:Category,bytes:ByteArray):Page {
+        require(bytes.size in 1..2097152)
+        val data=core("parse",category,JSONObject().put("response",JSONObject(bytes.toString(Charsets.UTF_8))))
+        check(data.getString("category")==category.wire)
+        return Page(query,category,data.objects("tracks").map(::track),data.objects("cards").map(::card),
+            data.optJSONObject("top")?.let(::card),data.optJSONObject("spelling")?.let{it.getString("kind") to it.getString("query")},
+            data.stringOrNull("continuation")?.takeIf{it.length<=4096})
     }
 
-    suspend fun search(query: String, key: String?, cursor: String?): Page {
-        val request = request(query,key,cursor,Locale.getDefault())
-        suspend fun load(): Page {
-            val bytes = fetch(request)
-            return withContext(Dispatchers.Default) {
-                val page = decode(query,key!=null,bytes)
-                page.copy(next=page.next?.takeUnless { it == cursor })
-            }
+    suspend fun search(query:String,category:Category,cursor:String?,endpoint:String):Page {
+        if(endpoint.isBlank()) throw NotAuthorized()
+        return search(query,category,cursor){body ->
+            val transport=SourceHttp.client.newBuilder().callTimeout(20,TimeUnit.SECONDS).build()
+            retryMusicRequest { fetch(request(endpoint,category,body),transport) }
         }
-        return try { load() } catch (_: ProviderBusy) {
-            // Retry only explicit Commons overloads, never key/quota or permission errors.
-            kotlinx.coroutines.delay(3000)
-            load()
+    }
+
+    /** Injectable for parser contract tests, never populated with fake data in the app. */
+    internal suspend fun search(query:String,category:Category,cursor:String?,transport:suspend (JSONObject)->ByteArray):Page {
+        val body=withContext(Dispatchers.Default){plan(query,category,cursor)}
+        val bytes=transport(body)
+        return withContext(Dispatchers.Default){
+            val page=decode(query,category,bytes)
+            page.copy(next=page.next?.takeUnless{it==cursor})
         }
     }
 }

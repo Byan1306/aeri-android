@@ -13,3 +13,23 @@ internal fun retryDelay(attempt: Int, status: Int?, retryAfter: String?): Long? 
     if (seconds !in 0..8) return null
     return maxOf(delay, seconds * 1000)
 }
+
+/** Reuse the PR #1 retry approach for both catalog and source resolution.
+ * HTTP authorization failures, malformed payloads and cancelled requests are
+ * terminal. Preserve Retry-After instead of retrying prematurely. */
+internal suspend fun <T> retryMusicRequest(
+    wait: suspend (Long) -> Unit = { kotlinx.coroutines.delay(it) },
+    operation: suspend () -> T
+): T {
+    var attempt = 1
+    while (true) {
+        try { return operation() }
+        catch (error: MusicSearch.HttpError) {
+            wait(retryDelay(attempt++, error.status, error.retryAfter) ?: throw error)
+        } catch (error: java.io.IOException) {
+            // Certificate errors and rejected DNS are not transient.
+            if (error is javax.net.ssl.SSLException || error is java.net.UnknownHostException) throw error
+            wait(retryDelay(attempt++, null, null) ?: throw error)
+        }
+    }
+}

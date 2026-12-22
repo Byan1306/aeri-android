@@ -33,6 +33,40 @@ fn main() {
     let link = read("link.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     desktop_assets(&out);
+    // Use the same model and parser definitions that desktop builds use. The
+    // only mobile-specific pieces are the transport and stateless JNI boundary.
+    let model = read("model.rs");
+    fs::write(out.join("search_model.rs"), [
+        section(&model, "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]", "/// Smallest thumbnail"),
+        section(&model, "/// What a card or shelf item opens.", "#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]\npub enum ShelfKind"),
+    ].concat()).unwrap();
+    let ytm = read("ytm.rs");
+    let search = [
+        section(&ytm, "/// `search` filters", "async fn search_as("),
+        section(&ytm, "/// One page of a filtered search", "/// The songs for a search"),
+        section(&ytm, "/// What a search answers", "/// The unfiltered search"),
+        section(&ytm, "fn parse_lead(", "/// `auth`: as the signed-in account"),
+        section(&ytm, "fn item_token(", "pub async fn saved_playlists"),
+        section(&ytm, "fn continuation(", "fn shelves("),
+        section(&ytm, "/// The album a menu", "/// A square/round card"),
+        section(&ytm, "fn target(", "/// A podcast episode as Home"),
+        section(&ytm, "fn episode_row(", "/// \"3 hr 36 min\""),
+        section(&ytm, "/// A video of any kind", "/// A song in a radio"),
+        section(&ytm, "fn artist_links(", "/// Names in a header"),
+        section(&ytm, "/// The run at `i`", "/// Like [`text`]"),
+        section(&ytm, "fn thumbs(", "/// An uploaded song's artist or album run"),
+        section(&ytm, "fn upload_page(", "#[cfg(test)]"),
+    ].concat();
+    // Exclude the desktop-only upload cache query from the portable parser.
+    let search = search.replace(section(&ytm, "/// One of the account's uploaded songs", "/// An uploaded song's artist or album run"), "");
+    // A remote response can contain untrusted lengths. Keep the same duration
+    // parser but reject overflow instead of wrapping in Android release builds.
+    let original_duration = "Some(acc * 60 + p.trim().parse::<u32>().ok()?)";
+    assert!(search.contains(original_duration), "desktop duration parser changed");
+    let search = search.replace(original_duration, "acc.checked_mul(60)?.checked_add(p.trim().parse::<u32>().ok()?)");
+    fs::write(out.join("ytm_search.rs"), search).unwrap();
+    fs::write(out.join("search_fixture.rs"), section(&ytm, "const SEARCH_ROW:", "    const PLAYLIST_ROW:")).unwrap();
+
     fs::write(
         out.join("opus_container.rs"),
         section(

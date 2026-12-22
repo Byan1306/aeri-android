@@ -34,9 +34,6 @@ class PlaybackEngineTest {
         file.writeBytes(bytes)
         val result=CountDownLatch(1)
         val error=AtomicReference<PlaybackException?>()
-        val data="""{"query":{"pages":[{"pageid":42,"title":"File:Test.wav","imageinfo":[
-            {"mime":"audio/wav","url":"https://upload.wikimedia.org/wikipedia/commons/a/ab/Test.wav",
-            "extmetadata":{"LicenseShortName":{"value":"CC0"}}}]}]}}"""
         var player:ExoPlayer?=null
         try {
             val resolved=java.util.concurrent.ConcurrentLinkedQueue<String>()
@@ -69,8 +66,7 @@ class PlaybackEngineTest {
                 val ticket=client.prepare(client.search("https://example.org","Aeri").single())
                 check(SourcePlayback.enqueue(ticket))
                 ticket.song
-            } else MusicSearch.decode("test",false,data.toByteArray()).audio.single()
-                .copy(offlineUri=android.net.Uri.fromFile(file).toString())
+            } else Song("local-fixture","Local PCM fixture","Test",android.net.Uri.fromFile(file).toString())
             instrumentation.runOnMainSync {
                 val engine=ExoPlayer.Builder(context).setMediaSourceFactory(AeriMediaSources(context,upstream)).build()
                 player=engine
@@ -87,7 +83,7 @@ class PlaybackEngineTest {
             assertTrue("ExoPlayer timed out",result.await(20,TimeUnit.SECONDS))
             error.get()?.let { throw AssertionError("ExoPlayer failed",it) }
             instrumentation.runOnMainSync {
-                assertEquals(if(source) song.id else "commons-42",player?.currentMediaItem?.mediaId)
+                assertEquals(if(source) song.id else "local-fixture",player?.currentMediaItem?.mediaId)
                 if(dash) {
                     assertEquals(setOf("sample.mpd","init-stream0.m4s","chunk-stream0-00001.m4s")
                         .map { "https://audio.example.org/path/$it" }.toSet(),resolved.toSet())

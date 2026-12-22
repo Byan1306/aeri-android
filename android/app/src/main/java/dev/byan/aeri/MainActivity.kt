@@ -16,6 +16,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -91,7 +92,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var listId by remember { mutableStateOf<String?>(null) }
     var online by remember { mutableStateOf<MusicSearch.Page?>(null) }
     var sourceAddress by remember { mutableStateOf("") }
-    var youtubeKey by remember { mutableStateOf("") }
+    var searchCategory by remember { mutableStateOf(MusicSearch.Category.SONGS) }
     var search by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf("") }
     var editSong by remember { mutableStateOf<Song?>(null) }
@@ -189,17 +190,22 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         val old=online
         val query=if(more)old?.query?:return else search.trim()
         if(query.length !in 1..200 || busy)return
-        val key=youtubeKey.trim().takeIf { it.isNotEmpty() } ?: return
+        val category=if(more)old?.category?:return else searchCategory
         val cursor=if(more)old?.next?:return else null
         scope.launch {
             busy=true
+            if(!more)online=null
             try {
-                val page=MusicSearch.search(query,key,cursor)
-                online=page
-                if(page.audio.isEmpty()&&page.videos.isEmpty())message="No eligible results on this page"
+                val page=MusicSearch.search(query,category,cursor,context.getString(R.string.authorized_ytm_search_url))
+                online=if(more && old!=null) page.copy(
+                    tracks=(old.tracks+page.tracks).distinctBy{it.id},
+                    cards=(old.cards+page.cards).distinctBy{it.type to it.id},
+                    top=old.top,spelling=old.spelling) else page
+                if(page.tracks.isEmpty()&&page.cards.isEmpty()&&page.top==null)message="No results on this page"
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(e:MusicSearch.HttpError){message="Search failed (HTTP ${e.status})"}
-            catch(_:Exception){message="Unable to load music. Check your connection and provider settings."}
+            catch(e:MusicSearch.NotAuthorized){message=e.message.orEmpty()}
+            catch(e:MusicSearch.HttpError){message=if(e.status in listOf(401,403))"YouTube Music catalog access denied" else "Search failed (HTTP ${e.status})"}
+            catch(_:Exception){message="Unable to load YouTube Music catalog. No alternate catalog was searched."}
             finally{busy=false}
         }
     }
@@ -387,6 +393,18 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         p.setMediaItems(tracks.map{it.item()},tracks.indexOfFirst{it.id==track.id},0)
         p.prepare();p.play()
     }
+    fun togglePlayback(){
+        val p=player?:return
+        if(p.playerError!=null){message="";p.prepare();p.play()}
+        else if(p.playWhenReady) p.pause() else p.play()
+    }
+    fun playCatalogTrack(track:MusicSearch.Track,page:MusicSearch.Page){
+        if(player==null){message="Playback service is connecting";return}
+        if(jam!=null && !jamRoom.isHost){message="Leave Jam before starting separate playback";return}
+        val matched=track.authorized(songs)
+        if(matched==null){message="No independently authorized audio matches this YouTube Music ID";return}
+        play(matched,page.playableQueue(songs))
+    }
     fun playMatch(link:VideoLink){
         val controller=player
         if(controller==null){message="Playback service is connecting";return}
@@ -557,7 +575,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         Column{Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                             Art(s,Modifier.size(50.dp),accent)
                             Column(Modifier.padding(start=12.dp).weight(1f)){Text(s.title,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(s.artist,color=Soft,fontSize=12.sp,maxLines=1)}
-                            IconButton(onClick={if(playing)player?.pause() else player?.play()}){Icon(if(playing)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Play or pause")}
+                            IconButton(onClick={togglePlayback()}){Icon(if(playing)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Play or pause")}
                             IconButton(onClick={player?.seekToNextMediaItem()}){Icon(Icons.Filled.SkipNext,"Next")}
                         };LinearProgressIndicator(progress={if(duration>0)(position.toFloat()/duration).coerceIn(0f,1f) else 0f},modifier=Modifier.fillMaxWidth(),color=accent)}
                     }
@@ -609,7 +627,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={player?.shuffleModeEnabled=!shuffle}){Icon(Icons.Filled.Shuffle,"Shuffle",tint=if(shuffle)accent else Soft)}
                         IconButton(onClick={player?.seekToPrevious()}){Icon(Icons.Filled.SkipPrevious,"Previous",Modifier.size(35.dp))}
-                        FilledIconButton(onClick={if(playing)player?.pause()else player?.play()},modifier=Modifier.size(76.dp)){Icon(if(playing)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Play or pause",Modifier.size(36.dp))}
+                        FilledIconButton(onClick={togglePlayback()},modifier=Modifier.size(76.dp)){Icon(if(playing)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Play or pause",Modifier.size(36.dp))}
                         IconButton(onClick={player?.seekToNextMediaItem()}){Icon(Icons.Filled.SkipNext,"Next",Modifier.size(35.dp))}
                         IconButton(onClick={player?.repeatMode=(repeat+1)%3}){Icon(if(repeat==Player.REPEAT_MODE_ONE)Icons.Filled.RepeatOne else Icons.Filled.Repeat,"Repeat",tint=if(repeat==Player.REPEAT_MODE_OFF)Soft else accent)}
                     }
@@ -661,18 +679,47 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     if(link!=null)playMatch(link) else message="Paste a YouTube song link or video ID above"
                                 },enabled=search.isNotBlank()&&!busy){Text("Play link in Aeri")}
                                 Text("Links play matching audio from your library.",color=Soft,fontSize=12.sp)
-                                TextButton(onClick={dialog="youtube"},enabled=!busy){Text("Search YouTube videos")}
+                                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                    MusicSearch.Category.entries.forEach { category ->
+                                        FilterChip(selected=searchCategory==category,onClick={searchCategory=category;online=null},
+                                            enabled=!busy,label={Text(category.label)})
+                                    }
+                                }
+                                TextButton(onClick={searchOnline()},enabled=!busy&&search.isNotBlank()){Text("Search YouTube Music")}
+                                if(context.getString(R.string.authorized_ytm_search_url).isBlank())
+                                    Text("Original catalog access requires provider authorization. No other catalog is substituted.",color=Soft,fontSize=12.sp)
                             }
                             online?.let { page->
-                                item{Section("YouTube · "+page.query)}
-                                items(page.videos){video->
-                                    TextButton(onClick={playMatch(VideoLink(video.id))}){
-                                        Text("${video.title} · ${video.artist}")
+                                item{Section("YouTube Music · "+page.category.label+" · "+page.query)}
+                                page.spelling?.let { (kind,query) -> item{Text((if(kind=="showingFor")"Showing results for " else "Did you mean ")+query,color=Soft)} }
+                                val tracks=listOfNotNull(page.top?.track)+page.tracks
+                                items(tracks.distinctBy{it.id}){track->
+                                    val linked=track.authorized(songs)
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Art(Song(track.id,track.title,track.artist,"aeri-catalog:",album=track.album?.name.orEmpty(),artwork=track.artwork),Modifier.size(54.dp),accent)
+                                        Column(Modifier.weight(1f).padding(start=12.dp)){
+                                            Text(track.title,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            Text(track.artist,color=Soft,fontSize=13.sp)
+                                            if(track.album!=null) Text(track.album.name,color=Soft,fontSize=12.sp)
+                                            track.duration?.let { Text(time(it*1000L),color=Soft,fontSize=12.sp) }
+                                            TextButton(onClick={playCatalogTrack(track,page)},enabled=linked!=null&&player!=null){
+                                                Text(if(linked!=null) "Play matched authorized audio" else "No authorized audio")
+                                            }
+                                        }
+                                    }
+                                }
+                                items(listOfNotNull(page.top?.takeIf{it.track==null})+page.cards){card->
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Art(Song(card.id,card.title,card.subtitle,"aeri-catalog:",artwork=card.artwork),Modifier.size(54.dp),accent)
+                                        Column(Modifier.weight(1f).padding(start=12.dp)){
+                                            Text(card.title,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            Text(card.subtitle.ifBlank{card.type},color=Soft,fontSize=13.sp)
+                                        }
                                     }
                                 }
                                 if(page.next!=null)item{OutlinedButton(onClick={searchOnline(true)},enabled=!busy){Text("Next page")}}
                             }
-                            item{OutlinedButton(onClick={dialog="source"},enabled=player!=null&&!busy&&jam==null){Text("Search an Aeri PC source")}}
+                            item{OutlinedButton(onClick={dialog="source"},enabled=player!=null&&!busy&&jam==null){Text("Search an authorized Aeri source")}}
                             item{OutlinedButton(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}}
                             item{
                                 OutlinedButton(onClick={searchDesktop()},enabled=!busy&&search.isNotBlank()){
@@ -961,12 +1008,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     else play(ticket.song,listOf(ticket.song))
                 }else message="Leave Jam and reconnect to the player to use this source"
             }
-            "youtube"->AlertDialog(onDismissRequest={dialog=""},title={Text("YouTube music videos")},text={Column{
-                Text("Use your YouTube Data API key for this session. Results play only when matched to authorized audio in your library.")
-                OutlinedTextField(youtubeKey,{youtubeKey=it.take(128)},singleLine=true,label={Text("API key")},
-                    visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-            }},confirmButton={TextButton(enabled=search.trim().length in 1..200&&youtubeKey.trim().matches(Regex("[A-Za-z0-9_-]{10,128}")),onClick={dialog="";searchOnline()}){Text("Search")}},
-                dismissButton={TextButton(onClick={youtubeKey="";if(online?.youtube==true)online=null;dialog=""}){Text("Clear key")}})
             "catalog"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect music catalog")},text={Column{
                 Text("Enter a HTTPS JSON catalog from a provider that permits direct audio playback. Tracks are added to your library.")
                 OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("Catalog URL")},singleLine=true)
@@ -1014,9 +1055,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         if(SourcePlayback.song(song.id)==null)IconButton(onClick=onMenu){Icon(Icons.Filled.MoreVert,"Song options")}
     }
 }
-@Composable private fun Art(song:Song,modifier:Modifier,accent:Color){
+@Composable internal fun Art(song:Song,modifier:Modifier,accent:Color){
     val context=LocalContext.current
-    val image by produceState<android.graphics.Bitmap?>(null,song.uri,song.artwork){value=withContext(Dispatchers.IO){if(!song.uri.startsWith("content:"))Artwork.remote(song.artwork) else runCatching{val r=MediaMetadataRetriever();try{r.setDataSource(context,Uri.parse(song.uri));r.embeddedPicture?.let{bytes->val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds);val sample=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512);BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})}}finally{r.release()}}.getOrNull()}}
+    val image by produceState<android.graphics.Bitmap?>(null,song.uri,song.artwork){value=withContext(Dispatchers.IO){if(!song.uri.startsWith("content:"))Artwork.remote(song.artwork,(song.uri.startsWith("aerisource:")||song.uri.startsWith("aeri-catalog:"))) else runCatching{val r=MediaMetadataRetriever();try{r.setDataSource(context,Uri.parse(song.uri));r.embeddedPicture?.let{bytes->val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds);val sample=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512);BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})}}finally{r.release()}}.getOrNull()}}
     Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(accent.copy(alpha=.55f),MaterialTheme.colorScheme.surface,MaterialTheme.colorScheme.background))),contentAlignment=Alignment.Center){
         if(image!=null)Image(image!!.asImageBitmap(),contentDescription="Album artwork",contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())else Icon(Icons.Filled.MusicNote,null,tint=accent,modifier=Modifier.fillMaxSize(.38f))
     }

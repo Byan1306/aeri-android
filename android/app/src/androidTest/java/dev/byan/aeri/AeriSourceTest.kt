@@ -19,7 +19,7 @@ class AeriSourceTest {
                 url.contains("New+Order") -> """{"tracks":[]}"""
                 url.contains("/search?q=Blue+Monday&") -> """{"tracks":[
                     {"id":"a","title":"Blue Monday (Live)","artist":"New Order","duration":447},
-                    {"id":"b/2","title":"Blue Monday","artist":"New Order","duration":447}]}"""
+                    {"id":"b/2","title":"Blue Monday","artist":"New Order","album":"Substance","artworkUrl":"https://audio.example.org/cover.jpg","duration":447}]}"""
                 url.contains("/stream/b%2F2?") -> {
                     streams++
                     """{"url":"https://audio.example.org/song?ticket=$streams","expiresAt":${now+60}}"""
@@ -30,9 +30,12 @@ class AeriSourceTest {
         val hit = client.search("https://example.org/api/manifest.json", "Blue Monday", "New Order", 447).single()
         assertEquals(3, requests.size)
         assertEquals("Blue Monday", hit.title)
+        assertEquals("Substance",hit.album)
+        assertEquals("https://audio.example.org/cover.jpg",hit.artwork)
         val ticket = client.prepare(hit)
         assertTrue(ticket.resolve().endsWith("ticket=1"))
-        assertFalse(ticket.song.json().toString().contains("example.org"))
+        assertEquals("Substance",ticket.song.album)
+        assertFalse(ticket.song.json().toString().contains("stream/b"))
         assertFalse(ticket.song.json().toString().contains("ticket"))
         now += 56
         assertTrue(ticket.resolve().endsWith("ticket=2"))

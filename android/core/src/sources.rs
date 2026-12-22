@@ -151,7 +151,14 @@ pub(super) fn process(input: &Value) -> Option<Value> {
         .filter_map(|id| {
             let row = *filtered.iter().find(|r| row_id(r).as_ref() == Some(id))?;
             let mut track = json!({"id":id,"title":shown(&text(row,"title")?,256),
-            "artist":shown(&artist_line(row),256),"duration":seconds(row,"duration")});
+            "artist":shown(&artist_line(row),256),"duration":seconds(row,"duration"),
+            "album":text(row,"album").map(|s|shown(&s,256)).unwrap_or_default()});
+            // Optional public artwork, never forward signed/private artwork URLs.
+            if let Some(art) = text(row,"artworkUrl").or_else(|| text(row,"image"))
+                .and_then(|s| Url::parse(&s).ok())
+                .filter(|u| public(u) && u.query().is_none()) {
+                track["artwork"] = json!(art.as_str());
+            }
             if let Some(inline) = text(row, "streamURL") {
                 let mut data = row.clone();
                 data["url"] = Value::String(inline);
