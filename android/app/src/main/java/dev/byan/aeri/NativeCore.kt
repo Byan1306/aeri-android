@@ -20,6 +20,21 @@ object NativeCore {
     @JvmStatic private external fun nativeValidCode(packed:Long):Boolean
     @JvmStatic private external fun nativeValidVideoId(lo:Long,hi:Int):Boolean
     @JvmStatic private external fun nativeTickPosition(pos:Long,playing:Boolean,elapsed:Long):Long
+    @JvmStatic private external fun nativeEngineLoad(data:ByteArray):Boolean
+    @JvmStatic private external fun nativeEngineControl(command:Int):Long
+    @JvmStatic private external fun nativeEngineSeek(milliseconds:Long):Boolean
+    fun engineLoad(data:ByteArray):Boolean =
+        loaded && runCatching{nativeEngineLoad(data)}.getOrDefault(false)
+    fun enginePause():Long =
+        if(loaded)runCatching{nativeEngineControl(0)}.getOrDefault(-1L)else -1L
+    fun engineResume():Long =
+        if(loaded)runCatching{nativeEngineControl(1)}.getOrDefault(-1L)else -1L
+    fun engineStop():Long =
+        if(loaded)runCatching{nativeEngineControl(2)}.getOrDefault(-1L)else -1L
+    fun enginePosition():Long =
+        if(loaded)runCatching{nativeEngineControl(3)}.getOrDefault(-1L)else -1L
+    fun engineSeek(milliseconds:Long):Boolean =
+        loaded && runCatching{nativeEngineSeek(milliseconds.coerceIn(0L,86_400_000L))}.getOrDefault(false)
     fun validVideoId(id:String):Boolean? {
         if(id.length!=11||id.any{it.code>127})return false
         if(!loaded)return null
