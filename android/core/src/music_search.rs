@@ -106,3 +106,27 @@ mod tests {
         assert_eq!(result["continuation"],"next");
     }
 }
+
+/// Anonymous search request body, adapted from the original WEB_REMIX transport.
+/// The caller supplies the current web client version and visitor data.
+pub fn search_request(query: &str, version: &str, visitor: &str, hl: &str, gl: &str) -> Value {
+    serde_json::json!({
+        "query": query,
+        "params": "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D",
+        "context": {
+            "client": {"clientName":"WEB_REMIX","clientVersion":version,
+                "platform":"DESKTOP","originalUrl":"https://music.youtube.com",
+                "visitorData":visitor,"hl":hl,"gl":gl},
+            "request":{"useSsl":true},
+            "user":{"lockedSafetyMode":false}
+        }
+    })
+}
+
+#[test]
+fn search_request_preserves_query() {
+    let body = search_request("canción & música", "1.0", "", "es", "CR");
+    assert_eq!(body["query"], "canción & música");
+    assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
+    assert_eq!(body["context"]["client"]["gl"], "CR");
+}
