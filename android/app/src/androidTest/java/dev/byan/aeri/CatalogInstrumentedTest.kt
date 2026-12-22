@@ -10,6 +10,14 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CatalogInstrumentedTest {
     private val json="""{"version":1,"tracks":[{"title":"Fixture","artist":"Test","audioUrl":"https://example.org/a.mp3","downloadAllowed":true,"videoId":"abcdefghijk","lyrics":"[00:01]hello"}]}"""
+    @Test fun desktopCatalogIsMetadataOnly(){
+        val response=JSONObject("""{"tracks":[{"id":"abcdefghijk","title":"Fixture","artist":"Artist","duration":42,"url":"https://example.org/private"}]}""")
+        val track=DesktopCatalog.parse(response).single()
+        assertEquals("https://music.youtube.com/watch?v=abcdefghijk",track.musicUrl)
+        assertEquals("Artist",track.artist)
+        assertEquals(42,track.duration)
+        assertTrue(runCatching{DesktopCatalog.parse(JSONObject("""{"tracks":[{"id":"https://example.org","title":"Invalid"}]}"""))}.isFailure)
+    }
     @Test fun catalogValidAndStable(){
         val a=Catalog.parse(json).single()
         assertEquals(a.id,Catalog.parse(json).single().id)

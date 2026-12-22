@@ -112,6 +112,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var catalogUrl by remember { mutableStateOf("") }
     var jamendoId by remember { mutableStateOf("") }
     var jamendoResults by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var desktopResults by remember { mutableStateOf<List<DesktopTrack>>(emptyList()) }
+    var desktopQuery by remember { mutableStateOf("") }
     var jamendoOffset by remember { mutableIntStateOf(0) }
     var jamendoQuery by remember { mutableStateOf("") }
     var jamendoMore by remember { mutableStateOf(false) }
@@ -157,6 +159,29 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             } catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){message=e.message?:"Catalog unavailable"}
             finally{busy=false}
+        }
+    }
+    fun searchDesktop(){
+        val client=desktop
+        if(client==null){message="Pair the PC bridge in Settings first";return}
+        val query=search.trim()
+        if(query.length !in 1..200){message="Enter a search query";return}
+        scope.launch{
+            busy=true
+            try{
+                val result=withContext(Dispatchers.IO){client.searchCatalog(query)}
+                if(desktop===client){desktopResults=result;desktopQuery=query;if(result.isEmpty())message="No desktop catalog matches"}
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message="PC catalog unavailable. Enable catalog access on the matching desktop build."}
+            finally{busy=false}
+        }
+    }
+    fun queueDesktop(track:DesktopTrack,next:Boolean=false){
+        val client=desktop?:return
+        scope.launch{
+            try{withContext(Dispatchers.IO){client.enqueueOnPC(track.id,next)};message="Queue request sent to Aeri PC"}
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"PC queue request failed"}
         }
     }
     fun searchJamendo(more:Boolean=false){
@@ -456,6 +481,31 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     TextButton(onClick={dialog="jamendo"}){Text("Configure")}
                                 }
                             }
+                            item{
+                                OutlinedButton(onClick={searchDesktop()},enabled=!busy&&search.isNotBlank()){
+                                    Text("Search Aeri PC catalog")
+                                }
+                                Text("Results come from your paired desktop. Open on phone in YouTube Music or add to the PC queue.",color=Soft,fontSize=12.sp)
+                            }
+                            if(desktopResults.isNotEmpty()){
+                                item{Section("Aeri PC · $desktopQuery")}
+                                items(desktopResults){track->
+                                    Surface(color=Surface,shape=RoundedCornerShape(12.dp)){
+                                        Column(Modifier.fillMaxWidth().padding(12.dp)){
+                                            Text(track.title,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                                            Text(track.artist,color=Soft,fontSize=13.sp)
+                                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                                TextButton(onClick={
+                                                    runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(track.musicUrl)))}
+                                                        .onFailure{message="Cannot open YouTube Music"}
+                                                }){Text("Open on phone")}
+                                                TextButton(onClick={queueDesktop(track)},enabled=desktop!=null){Text("Add to PC queue")}
+                                            }
+                                            TextButton(onClick={queueDesktop(track,true)},enabled=desktop!=null){Text("Play next on PC")}
+                                        }
+                                    }
+                                }
+                            }
                             if(jamendoResults.isNotEmpty()){
                                 item{Section("Jamendo · $jamendoQuery")}
                                 items(jamendoResults){track->SongRow(track,accent,onPlay={val local=saveJamendo(track);play(local,listOf(local))},onMenu={editSong=saveJamendo(track);dialog="song"})}
@@ -509,6 +559,24 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         IconButton(onClick={desktopCommand("toggle")}){Icon(if(desktopState?.optBoolean("playing")==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Desktop play or pause")}
                                         IconButton(onClick={desktopCommand("next")}){Icon(Icons.Filled.SkipNext,"Desktop next")}
                                     }
+                                    val upcoming=desktopState?.optJSONArray("up_next")
+                                    if(upcoming!=null&&upcoming.length()>0){
+                                        Text("Up next on PC",fontWeight=FontWeight.Bold)
+                                        for(i in 0 until minOf(upcoming.length(),10)){
+                                            val row=upcoming.optJSONObject(i)?:continue
+                                            val id=row.optString("id");val index=row.optInt("index",-1)
+                                            if(DesktopCatalog.validId(id)&&index>=0){
+                                                Row(verticalAlignment=Alignment.CenterVertically){
+                                                    Column(Modifier.weight(1f)){Text(row.optString("title"),maxLines=1,overflow=TextOverflow.Ellipsis);Text(row.optString("artist"),color=Soft,fontSize=12.sp)}
+                                                    IconButton(onClick={val client=desktop;scope.launch{
+                                                        try{if(client!=null)withContext(Dispatchers.IO){client.jumpOnPC(index,id)}}
+                                                        catch(e:kotlinx.coroutines.CancellationException){throw e}
+                                                        catch(e:Exception){message=e.message?:"PC queue changed"}
+                                                    }}){Icon(Icons.Filled.PlayArrow,"Play on PC")}
+                                                }
+                                            }
+                                        }
+                                    }
                                     Button(onClick={scope.launch{syncLibrary()}},enabled=!syncBusy){Text(if(syncBusy)"Syncing…" else "Sync portable library")}
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){Text("Automatic library sync");Text("Every minute while this app is open",color=Soft,fontSize=12.sp)}
@@ -548,7 +616,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         }
                                     }){Text("Continue this track on PC")}
                                     if(followDesktop&&matching==null)Text("Waiting for a track available in your authorized catalog.",color=Soft)
-                                    TextButton(onClick={followDesktop=false;autoSync=false;desktop=null;desktopToken="";desktopState=null;syncStatus="";desktopRoute=""}){Text("Disconnect")}
+                                    TextButton(onClick={followDesktop=false;autoSync=false;desktop=null;desktopToken="";desktopState=null;desktopResults=emptyList();syncStatus="";desktopRoute=""}){Text("Disconnect")}
                                 }
                             }
                             item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("Authorized catalogs and local files. Desktop control and portable-library sync use the paired bridge; account-level synchronization is not included.",color=Soft)}

@@ -196,7 +196,7 @@ impl Remote {
 
     /// Listen until [`Self::stop`]. A port already taken is retried; the previous
     /// thread may still be letting go of it.
-    pub fn start(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+    pub fn start(&mut self, wake: impl Fn() + Send + Sync + 'static, catalog: Option<Arc<crate::ytmapi::Api>>) {
         if self.stop.is_some() {
             return;
         }
@@ -218,7 +218,7 @@ impl Remote {
                         return;
                     }
                 };
-                rt.block_on(run(cmd_tx, state, wake, stop_rx, clients));
+                rt.block_on(run(cmd_tx, state, wake, stop_rx, clients, catalog));
             });
         if let Err(e) = spawned {
             log::warn!("remote control: {e}");
@@ -288,6 +288,7 @@ async fn run(
     wake: Arc<dyn Fn() + Send + Sync>,
     mut stop: oneshot::Receiver<()>,
     clients: Arc<AtomicUsize>,
+    catalog: Option<Arc<crate::ytmapi::Api>>,
 ) {
     let mut logged = false;
     loop {
@@ -300,7 +301,7 @@ async fn run(
                         logged = false;
                         tokio::select! {
                             _ = &mut stop => return,
-                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone(), clients.clone()) => {}
+                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone(), clients.clone(), catalog.clone()) => {}
                         }
                     }
                     Err(e) => {
@@ -344,6 +345,7 @@ async fn accept_loop(
     cmds: Sender<Cmd>,
     wake: Arc<dyn Fn() + Send + Sync>,
     clients: Arc<AtomicUsize>,
+    catalog: Option<Arc<crate::ytmapi::Api>>,
 ) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -353,10 +355,11 @@ async fn accept_loop(
         let cmds = cmds.clone();
         let wake = wake.clone();
         let client = Client::new(clients.clone());
+        let catalog = catalog.clone();
         tokio::spawn(async move {
             // The UI moves the position on for the client: wake it to start doing so.
             wake();
-            if let Err(e) = handle(stream, state, cmds, wake).await {
+            if let Err(e) = handle(stream, state, cmds, wake, catalog).await {
                 log::debug!("remote client: {e}");
             }
             drop(client);
@@ -385,6 +388,7 @@ async fn handle(
     mut state: watch::Receiver<Snapshot>,
     cmds: Sender<Cmd>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    catalog: Option<Arc<crate::ytmapi::Api>>,
 ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
     let ws = tokio_tungstenite::accept_hdr_async_with_config(
         stream,
@@ -407,6 +411,11 @@ async fn handle(
             msg = read.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
+                        if let Some(query) = catalog_query(&text) {
+                            let response = catalog_response(catalog.as_deref(), query).await;
+                            write.send(Message::text(response.to_string())).await?;
+                            continue;
+                        }
                         match parse_cmd(&text) {
                             Some(cmd) => {
                                 let _ = cmds.send(cmd);
@@ -422,6 +431,32 @@ async fn handle(
             }
         }
     }
+}
+
+/// A catalog query is an optional, local, metadata-only extension. No cookies,
+/// stream URLs or authentication information are returned to remote clients.
+fn catalog_query(text: &str) -> Option<Option<String>> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    if v.get("cmd")?.as_str()? != "catalog_search" { return None; }
+    let query = v.get("query").and_then(Value::as_str).map(str::trim)
+        .filter(|q| !q.is_empty() && q.chars().count() <= 200 && !q.chars().any(char::is_control))
+        .map(str::to_owned);
+    Some(query)
+}
+
+async fn catalog_response(api: Option<&crate::ytmapi::Api>, query: Option<String>) -> Value {
+    use serde_json::json;
+    let Some(query) = query else { return json!({"type":"catalog_search", "error":"invalid query"}); };
+    let Some(api) = api else { return json!({"type":"catalog_search", "error":"desktop catalog disabled"}); };
+    // Same original Aeri search parser, anonymous metadata request only.
+    let result = tokio::time::timeout(Duration::from_secs(12), crate::ytm::search_songs(api, &query, false)).await;
+    let Ok(Ok(tracks)) = result else { return json!({"type":"catalog_search", "error":"catalog unavailable"}); };
+    let tracks: Vec<Value> = tracks.into_iter().filter(|t| video_id(&json!(t.id.as_str())).is_some()).take(30).map(|t| {
+        let artist = t.artist_line().chars().take(256).collect::<String>();
+        let title = t.title.chars().take(256).collect::<String>();
+        json!({"id":t.id, "title":title, "artist":artist, "duration":t.duration})
+    }).collect();
+    json!({"type":"catalog_search", "tracks":tracks})
 }
 
 fn snapshot_json(snap: &Snapshot) -> String {
@@ -685,13 +720,29 @@ mod tests {
         assert!(v["album"].is_null());
     }
 
+    #[test]
+    fn catalog_queries_are_bounded() {
+        assert_eq!(catalog_query(r#"{"cmd":"catalog_search","query":" song "}"#), Some(Some("song".into())));
+        assert_eq!(catalog_query(r#"{"cmd":"catalog_search","query":""}"#), Some(None));
+        assert_eq!(catalog_query(r#"{"cmd":"next"}"#), None);
+        let oversized = serde_json::json!({"cmd":"catalog_search","query":"x".repeat(201)});
+        assert_eq!(catalog_query(&oversized.to_string()), Some(None));
+    }
+
+    #[tokio::test]
+    async fn disabled_catalog_does_not_call_network() {
+        let response = catalog_response(None, Some("song".into())).await;
+        assert_eq!(response["type"], "catalog_search");
+        assert_eq!(response["error"], "desktop catalog disabled");
+    }
+
     #[tokio::test]
     async fn a_browser_handshake_is_refused_on_the_socket() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (_tx, rx) = watch::channel(Snapshot::default());
         let (cmd_tx, _cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default(), None));
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -716,7 +767,7 @@ mod tests {
             ..Snapshot::default()
         });
         let (cmd_tx, cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default(), None));
 
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
             .await

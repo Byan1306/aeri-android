@@ -173,7 +173,10 @@ impl App {
         }
         if !self.remote.is_running() {
             let wake = ctx.clone();
-            self.remote.start(move || wake.request_repaint());
+            // Separate opt-in: the local control socket is not a public catalog service.
+            let catalog = matches!(std::env::var("AERI_ANDROID_CATALOG").as_deref(), Ok("1"))
+                .then(|| self.backend.api());
+            self.remote.start(move || wake.request_repaint(), catalog);
         }
         let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();

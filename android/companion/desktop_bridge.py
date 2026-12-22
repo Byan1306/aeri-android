@@ -15,17 +15,37 @@ import ssl
 import threading
 import time
 import os
+import re
 import tempfile
 from pathlib import Path
 import websocket
 
 MAX_BODY = 4096
-ALLOWED = frozenset(("toggle", "next", "prev", "seek", "set_volume", "shuffle", "repeat", "like"))
+ALLOWED = frozenset(("toggle", "next", "prev", "seek", "set_volume", "shuffle", "repeat", "like", "enqueue", "jump", "remove", "move"))
 
 def validate_command(obj):
     if not isinstance(obj, dict) or obj.get("cmd") not in ALLOWED:
         raise ValueError("unsupported command")
     cmd = obj["cmd"]
+    if cmd == "enqueue":
+        value = obj.get("value")
+        if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]{11}", value) is None:
+            raise ValueError("invalid video ID")
+        next_up = obj.get("next", False)
+        if type(next_up) is not bool:
+            raise ValueError("invalid queue mode")
+        return {"cmd": cmd, "value": value, "next": next_up}
+    if cmd in ("jump", "remove", "move"):
+        index, video = obj.get("value"), obj.get("id")
+        if type(index) is not int or not 0 <= index <= 100000 or not isinstance(video, str) or re.fullmatch(r"[A-Za-z0-9_-]{11}", video) is None:
+            raise ValueError("invalid queue item")
+        out = {"cmd": cmd, "value": index, "id": video}
+        if cmd == "move":
+            target = obj.get("to")
+            if type(target) is not int or not 0 <= target <= 100000:
+                raise ValueError("invalid queue target")
+            out["to"] = target
+        return out
     if cmd in ("seek", "set_volume"):
         value = obj.get("value")
         limit = 86400 if cmd == "seek" else 1
@@ -41,6 +61,7 @@ class Desktop:
         self.snapshot = None
         self.updated = 0
         self.running = True
+        self.catalog_lock = threading.Lock()
 
     def loop(self):
         while self.running:
@@ -74,6 +95,37 @@ class Desktop:
                     sock.close()
             if self.running:
                 time.sleep(1)
+
+    def search(self, query):
+        """Metadata-only query to the opt-in fork desktop endpoint; never sends credentials."""
+        if not self.catalog_lock.acquire(blocking=False):
+            raise RuntimeError("catalog busy")
+        sock = None
+        try:
+            sock = websocket.create_connection("ws://127.0.0.1:26540", suppress_origin=True, timeout=3)
+            sock.send(json.dumps({"cmd": "catalog_search", "query": query}))
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                sock.settimeout(max(0.1, deadline - time.monotonic()))
+                frame = sock.recv()
+                if not isinstance(frame, str) or len(frame) > 256 * 1024:
+                    continue
+                obj = json.loads(frame)
+                if not isinstance(obj, dict) or obj.get("type") != "catalog_search":
+                    continue
+                if "error" in obj:
+                    raise RuntimeError(str(obj["error"])[:120])
+                return sanitize_catalog(obj.get("tracks"))
+            raise RuntimeError("desktop catalog unavailable")
+        except (OSError, ValueError, websocket.WebSocketException):
+            raise RuntimeError("desktop catalog unavailable; check your matching PC build") from None
+        finally:
+            if sock:
+                try:
+                    sock.close(timeout=1)
+                except (OSError, websocket.WebSocketException):
+                    pass
+            self.catalog_lock.release()
 
     def state(self):
         with self.lock:
@@ -150,7 +202,25 @@ class LibraryStore:
                     os.unlink(temp)
             return data
 
-def handler_factory(desktop, token, library=None):
+def sanitize_catalog(tracks):
+    if not isinstance(tracks, list) or len(tracks) > 30:
+        raise ValueError("invalid catalog response")
+    results = []
+    for item in tracks:
+        if not isinstance(item, dict):
+            continue
+        video = item.get("id")
+        if not isinstance(video, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
+            continue
+        title, artist = item.get("title"), item.get("artist")
+        if not isinstance(title, str) or not title.strip() or not isinstance(artist, str):
+            continue
+        duration = item.get("duration")
+        results.append({"id":video,"title":title[:256],"artist":artist[:256],
+                        "duration":duration if type(duration) is int and 0 <= duration <= 86400 else None})
+    return results
+
+def handler_factory(desktop, token, library=None, catalog_enabled=False):
     class Handler(http.server.BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -191,6 +261,24 @@ def handler_factory(desktop, token, library=None):
         def do_POST(self):
             if not self.authorized():
                 return
+            if self.path == "/catalog":
+                if not catalog_enabled:
+                    return self.respond(403, {"error": "desktop catalog disabled"})
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= MAX_BODY:
+                        raise ValueError()
+                    obj = json.loads(self.rfile.read(length))
+                    query = obj.get("query") if isinstance(obj, dict) else None
+                    if not isinstance(query, str) or not 1 <= len(query.strip()) <= 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in query):
+                        raise ValueError()
+                except (TypeError, ValueError, UnicodeError):
+                    return self.respond(400, {"error": "invalid query"})
+                try:
+                    rows = desktop.search(query.strip())
+                    return self.respond(200, {"tracks": sanitize_catalog(rows)})
+                except (RuntimeError, ValueError):
+                    return self.respond(503, {"error": "desktop catalog unavailable or not enabled"})
             if self.path == "/library" and library is not None:
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
@@ -235,6 +323,7 @@ def main():
     parser.add_argument("--port", type=int, default=28443)
     parser.add_argument("--cert", required=True, help="PEM certificate")
     parser.add_argument("--key", required=True, help="PEM private key")
+    parser.add_argument("--catalog", action="store_true", help="Enable authorized metadata-only catalog queries to matching PC build")
     parser.add_argument("--library", default=str(Path.home() / ".aeri-android" / "library.json"), help="Private portable-library storage file")
     args = parser.parse_args()
     try:
@@ -256,7 +345,7 @@ def main():
         fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
     try:
         for address in addresses:
-            server = http.server.ThreadingHTTPServer((address, args.port), handler_factory(desktop, token, library))
+            server = http.server.ThreadingHTTPServer((address, args.port), handler_factory(desktop, token, library, args.catalog))
             servers.append(server)
             server.daemon_threads = True
             server.socket = tls.wrap_socket(server.socket, server_side=True)

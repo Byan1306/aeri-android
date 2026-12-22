@@ -47,3 +47,7 @@ Android release signing is configured when all four environment variables are pr
 ## Local + online private sync
 
 Configure one or both addresses of the same PC bridge: Wi-Fi LAN and a private VPN across the internet. The app can use the other address when one is unreachable, with both listeners sharing the same paired TLS identity and portable library. The user can enable a one-minute auto-merge while Android is foregrounded; music on the phone remains independent. See [companion setup](companion/README.md). This is private remote access, not a hosted cloud service: the PC must be running, and the user must configure a VPN on both devices.
+
+## Original Rust desktop catalog bridge (optional)
+
+A matching fork desktop build can serve a bounded metadata-only search using its existing Aeri Rust search parser through the private, paired bridge. Android can open the returned track in the official YouTube Music app/browser or send it to Aeri's actual PC queue. It never exports credentials or media URLs. Both catalog flags must be opted into; review service authorization before enabling. See [desktop catalog setup](companion/README.md). Full standalone native YouTube Music streaming, account-level sync, and upstream Jam remain unimplemented.

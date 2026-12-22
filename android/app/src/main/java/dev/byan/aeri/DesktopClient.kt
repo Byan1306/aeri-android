@@ -45,7 +45,7 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
             // Identity is established by the exact manually paired certificate, not a public DNS name.
             connection.hostnameVerifier=javax.net.ssl.HostnameVerifier { host,_ -> host.equals(base.host,true) }
             connection.instanceFollowRedirects=false
-            connection.connectTimeout=4000;connection.readTimeout=4000
+            connection.connectTimeout=4000;connection.readTimeout=if(path=="/catalog")22000 else 4000
             connection.setRequestProperty("Authorization","Bearer $token")
             if(body!=null){
                 val bytes=body.toString().toByteArray(Charsets.UTF_8)
@@ -88,5 +88,17 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
     fun state()=request("/state")
     fun library()=request("/library")
     fun saveLibrary(revision:Int, library:JSONObject)=request("/library",JSONObject().put("revision",revision).put("library",library))
+    fun searchCatalog(query:String):List<DesktopTrack>{
+        require(query.trim().length in 1..200)
+        return DesktopCatalog.parse(request("/catalog",JSONObject().put("query",query.trim())))
+    }
+    fun enqueueOnPC(id:String,next:Boolean=false):JSONObject{
+        require(DesktopCatalog.validId(id))
+        return request("/command",JSONObject().put("cmd","enqueue").put("value",id).put("next",next))
+    }
+    fun jumpOnPC(index:Int,id:String):JSONObject{
+        require(index in 0..100000&&DesktopCatalog.validId(id))
+        return request("/command",JSONObject().put("cmd","jump").put("value",index).put("id",id))
+    }
     fun command(cmd:String,value:Double?=null)=request("/command",JSONObject().put("cmd",cmd).apply{if(value!=null)put("value",value)})
 }
