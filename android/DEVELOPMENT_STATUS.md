@@ -35,3 +35,9 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 
 - 82ed83d · [Actions 50981919298](https://github.com/Byan1306/aeri-android/actions/runs/50981919298) queue metadata. 1c46d25 passed all 6 jobs and 19 instrumented tests.
 - Commons intermittently returned HTTP 200 with cirrussearch-too-busy-error. Use 12 rows, one cancellable delayed retry and a provider-specific message. Nine Rust tests and strict Clippy passed. Recheck with bash android/scripts/smoke-music.sh on Linux with JDK 17+, curl, Python 3, Rust and ffprobe.
+
+## Playback priority checkpoint
+
+- 03517d5 · [Actions 50982377196](https://github.com/Byan1306/aeri-android/actions/runs/50982377196) still running at the priority change. 82ed83d passed all seven jobs. The live JNI smoke test returned 12 eligible tracks across two pages and Vorbis at 44.1 kHz.
+- Two Kotlin clients on a host JVM reached the live Cloudflare and Jam servers. Add, unlike, delete and cleanup passed. After dropping the guest WebSocket the client automatically rejoined and recovered the queue. Host Android framework types were substituted for these network checks. No physical-device claim.
+- The stricter JVM JSON implementation threw on the numeric Commons offset in getString. Read it with optString, still range-check it. Pause unrelated work. Focus on a native authorized audio path and visible in-app YouTube playback. Never send a watch page to ExoPlayer.

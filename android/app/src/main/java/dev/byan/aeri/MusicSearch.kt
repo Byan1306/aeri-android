@@ -93,7 +93,7 @@ internal object MusicSearch {
         if (page.optBoolean("busy")) throw ProviderBusy()
         val tracks = page.getJSONArray("tracks")
         fun token(name: String) = if (page.isNull(name)) null else
-            page.getString(name).takeIf { it.length in 1..1024 }
+            page.optString(name).takeIf { it.length in 1..1024 }
         if (youtube) {
             val results = DesktopCatalog.parse(page).map { it.copy(title=plain(it.title),artist=plain(it.artist)) }
             return Page(query,true,videos=results,next=token("continuation"))
