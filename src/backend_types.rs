@@ -1,5 +1,7 @@
 //! Original platform-neutral collection and artist data, shared by desktop and mobile.
-use crate::model::{self, Card, Thumb, Track};
+use crate::model::{self, Card, Target, Thumb, Track};
+use crate::ytm;
+use std::collections::HashSet;
 
 pub struct Collection {
     pub id: String,
@@ -96,3 +98,96 @@ pub struct ArtistPage {
 }
 
 pub const LIKE_GAP: std::time::Duration = std::time::Duration::from_millis(400);
+
+impl Collection {
+    /// The video whose credits row `row` (playing `playback_id`) links its artists by: the
+    /// music video it stood for, else the song itself. By row, as two rows can play one song.
+    pub fn artist_credit_video<'a>(&'a self, row: usize, playback_id: &'a str) -> &'a str {
+        self.album_credit_videos.get(row).and_then(Option::as_deref).unwrap_or(playback_id)
+    }
+
+    /// A podcast show: its page lists episodes.
+    pub fn is_show(&self) -> bool {
+        ytm::is_show(&self.id)
+    }
+
+    /// The number of tracks or episodes in this collection.
+    pub fn item_count(&self, count: u64) -> String {
+        if self.is_show() {
+            crate::tr!("status-episodes", count = count)
+        } else {
+            crate::tr!("status-songs", count = count)
+        }
+    }
+
+    /// The subtitle, with the song count for a playlist.
+    pub fn byline(&self) -> String {
+        match self.count {
+            Some(n) if self.subtitle.is_empty() => self.item_count(n),
+            Some(n) => format!("{} • {}", self.subtitle, self.item_count(n)),
+            None => self.subtitle.clone(),
+        }
+    }
+
+    /// Move row `from` to the gap `gap` between rows (0 is above the first), both counted
+    /// before the move. Returns the entry moved and the one now after it (`None` at the
+    /// end), which is how YouTube Music takes a move; `None`, with nothing moved, when
+    /// they're out of range or it didn't say which entries they are.
+    pub fn move_row(&mut self, from: usize, gap: usize) -> Option<(String, Option<String>)> {
+        let n = self.tracks.len();
+        if from >= n || gap > n || self.set_ids.len() != n {
+            return None;
+        }
+        let entry = self.set_ids[from].clone()?;
+        let next = if gap < n { Some(self.set_ids[gap].clone()?) } else { None };
+        let to = if gap > from { gap - 1 } else { gap };
+        let (t, set) = (self.tracks.remove(from), self.set_ids.remove(from));
+        self.tracks.insert(to, t);
+        self.set_ids.insert(to, set);
+        Some((entry, next))
+    }
+
+    /// Take rows out (sorted indices), and out of the count.
+    pub fn remove_rows(&mut self, rows: &[usize]) {
+        for &i in rows.iter().rev() {
+            if i < self.tracks.len() {
+                self.tracks.remove(i);
+                if i < self.set_ids.len() {
+                    self.set_ids.remove(i);
+                }
+                self.count = self.count.map(|n| n.saturating_sub(1));
+            }
+        }
+    }
+}
+
+
+impl ArtistReleaseShelf {
+    pub fn start(&mut self) -> Option<ArtistReleaseSource> {
+        let source = match &self.load {
+            ArtistReleaseLoad::Ready(source) | ArtistReleaseLoad::Failed(source) => source.clone(),
+            _ => return None,
+        };
+        self.load = ArtistReleaseLoad::Loading(source.clone());
+        Some(source)
+    }
+
+    pub fn finish(&mut self, page: Option<ArtistReleasePage>, artist: &model::Link) {
+        let ArtistReleaseLoad::Loading(source) = &self.load else { return };
+        let Some((cards, next)) = page else {
+            self.load = ArtistReleaseLoad::Failed(source.clone());
+            return;
+        };
+        let mut seen: HashSet<String> = self.cards.iter().filter_map(|c| match &c.target {
+            Target::Album(id) => Some(id.clone()),
+            _ => None,
+        }).collect();
+        self.cards.extend(cards.into_iter().filter(|c| matches!(&c.target, Target::Album(id) if seen.insert(id.clone())))
+            .map(|c| ytm::artist_release_card(c, artist, source.single)));
+        self.load = match next {
+            Some(next) => ArtistReleaseLoad::Ready(ArtistReleaseSource { continuation: Some(next), ..source.clone() }),
+            None => ArtistReleaseLoad::Exhausted,
+        };
+    }
+}
+
