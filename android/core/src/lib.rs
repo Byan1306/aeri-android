@@ -4,6 +4,7 @@
 
 pub mod music_search;
 pub mod music_audio;
+pub mod engine;
 mod mobile;
 mod playback;
 mod sources;
@@ -25,11 +26,9 @@ mod opus {
     }
     impl Header for crate::stream::StreamReader {
         fn block_at(&mut self, pos: usize) -> std::io::Result<&[u8]> {
-            if pos == 0 {
-                Ok(self.get_ref())
-            } else {
-                Err(std::io::ErrorKind::UnexpectedEof.into())
-            }
+            self.get_ref()
+                .get(pos..)
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::UnexpectedEof))
         }
     }
     include!(concat!(env!("OUT_DIR"), "/opus.rs"));

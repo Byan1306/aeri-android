@@ -208,6 +208,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession?=session
     override fun onDestroy() {
         engine?.let{collectHeard(it);persistQueue(it)}
+        NativeCore.engineStop()
         handler.removeCallbacksAndMessages(null)
         equalizer?.release();equalizer=null
         session?.let{it.player.release();it.release()}

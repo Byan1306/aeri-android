@@ -1,5 +1,111 @@
 # Aeri Android development handoff
 
+## Session 2026-12-22 · Native engine continuation
+
+Repository update verified: `grapedjuice/ytm-rs` is at `64013465633b47a5571377937e301a7be4128304`, branch `main`; `Byan1306/aeri-android:android-port` is at `7de47fda0a60f32bdbc00db9b9add4748711c779`. This session started the `android-port` branch locally from that remote tip. No commit or push was made to `main` or upstream. GitHub Actions run `50994977832` completed all seven jobs successfully at the known tip.
+
+### T01 YouTube Music
+
+**Initial:** partial. The desktop audit found no authorized standalone account extractor or private player transport. **Final:** partial. Public/official embeddable video and Data API metadata remain separate from playback; no account cookies or private InnerTube state are used. **Impediment:** a supported YouTube Music playback API or explicit provider authorization is still required for standalone audio.
+
+### T02 InnerTube
+
+**Initial:** partial. Offline search-row and continuation parsing existed. **Final:** partial. The original portable request and row parsers remain isolated and documented. **Blocked:** no private `WEB_REMIX` request, cookie import or account state.
+
+### T03 yt-dlp
+
+**Initial:** partial. Only URL expiry and stream metadata parsing were reused. **Final:** partial. No yt-dlp executable, Python runtime or restriction-bypass path is bundled. **Blocked:** runtime packaging would not itself provide provider authorization.
+
+### T04 Node.js
+
+**Initial:** partial. Desktop Node bootstrap was not bundled. **Final:** completed for the design decision. Node is not required for authorized direct/media3 paths; no JS runtime or APK size increase is needed for the current implementation.
+
+### T05 RQuickJS
+
+**Initial:** pending. **Final:** blocked. Reusing RQuickJS would require a provider-specific worker and native ABI build, but no authorized provider API is available in this session. No QuickJS code or private script execution was added.
+
+### T06 Original search
+
+**Initial:** partial. Commons and Data API search plus offline InnerTube row parsing existed. **Final:** partial. Existing search implementation and tests remain intact; no alternative search provider was introduced.
+
+### T07 Source resolution
+
+**Initial:** partial. Tickets, expiry renewal, DNS checks and HTTPS-only resolving sources existed. **Final:** partial. `SourceHttp.json` now retries transient 408/429/500/502/503/504 and bounded connection I/O failures using the existing one/two/four/eight-second schedule. 401/403/404 and other permanent statuses stop immediately. Cache, ticket renewal and Exo preload remain bounded by the existing ticket/Media3 implementation. **Pending:** live source cache hit metrics and a physical A35 queue test.
+
+### T08 Symphonia
+
+**Initial:** partial. Rodio and Symphonia decoded bounded previews and metadata tests. **Final:** partial. The native engine module now creates a continuous decoded sample iterator, and keeps MP4/Opus/Vorbis fixture coverage. Full-duration streaming and real seek/route tests remain pending.
+
+### T09 Rodio
+
+**Initial:** partial. DSP and the ten-band EQ processor existed. **Final:** partial. The existing DSP and EQ paths are preserved. New native engine modules reuse the same Rodio/Symphonia stack for continuous decoding, but ExoPlayer remains the default player.
+
+### T10 CPAL and AAudio
+
+**Initial:** partial. CPAL/AAudio backed a bounded preview callback. **Final:** partial. The native output module now owns a fixed stereo ring, a 48 kHz callback path and pause/error state with no JNI call or allocation in callback code. The implementation is not the default and no Samsung Galaxy A35 physical route test is available in this environment.
+
+### T11 Main Rust engine
+
+**Initial:** partial. Rust handled DSP, parsing and bounded preview. **Final:** partial. Rust now exposes load, pause, resume, seek, stop and position engine controls through JNI and starts a fixed ring/decoder thread when loaded on Android. ExoPlayer and MediaSession remain the live fallback and media session owner. `SimpleBasePlayer` integration remains pending.
+
+### T12 Full independence
+
+**Initial:** blocked for direct YTM. **Final:** blocked for direct standalone YouTube Music audio. Local authorized catalogs, direct HTTPS audio and public-domain Commons playback remain independent of a PC. Embedded YouTube remains a visible embed and not a substitute audio engine.
+
+### New files
+
+- `android/core/src/engine/mod.rs`
+- `android/core/src/engine/source.rs`
+- `android/core/src/engine/decode.rs`
+- `android/core/src/engine/output.rs`
+- `android/core/src/engine/jni.rs`
+
+### Modified files
+
+- `android/core/src/lib.rs`: registers the native engine modules and improves the mobile Opus memory block boundary.
+- `android/app/src/main/java/dev/byan/aeri/AeriSource.kt`: adds bounded transient resolution retries.
+- `android/app/src/main/java/dev/byan/aeri/NativeCore.kt`: exposes native engine load/control/seek methods.
+- `android/app/src/test/java/dev/byan/aeri/RetryScheduleTest.kt`: extends transient HTTP schedule coverage.
+
+### Added dependencies
+
+None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp 4.12.0 are reused.
+
+### Native route phase 1.2
+
+- Added `ProgressiveCache.kt` to stream authorized HTTPS audio into a 250 MiB temporary file with 64 KiB I/O blocks instead of retaining a complete track in JVM memory.
+- Added `NativePlaybackRoute.kt` to select the native Rust route and return explicitly to ExoPlayer on native load failure.
+- Rust `DecodedSource` now opens a seekable file or memory cursor; native seek rebuilds a Rodio/Symphonia decoder instead of retaining only a preview `Vec`.
+- Media3 `MediaSession.Callback` does not expose play/pause/seek overrides for this integration; the prior unverified callback methods were removed.
+- ExoPlayer remains the only active `MediaSession` player. Native route selection and fallback helpers exist but are not yet switched as a real `SimpleBasePlayer` implementation.
+- Android compilation and physical media routes remain pending; the native route must not be reported as complete until the SDK build and device tests pass.
+
+### Tests run
+
+- `cargo test --manifest-path android/core/Cargo.toml --locked`: passed, 66 Rust tests including memory-source seek and native ring/output tests.
+- `cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings`: passed.
+- `git diff --check`: passed.
+- Android Gradle build/lint was not runnable locally because Gradle and `ANDROID_HOME` were unavailable in this session.
+- No Samsung Galaxy A35, instrumented device, live YTM source or signed publisher APK was available locally.
+
+### Commits
+
+- `7fe4e91` — bounded transient source-resolution retries.
+- `de2fcbb` — native engine controls, fixed ring/output modules and JNI exports.
+- `eab3efb` — native ELF export verification and memory-source seek test.
+
+### Pull request
+
+- https://github.com/Byan1306/aeri-android/pull/1 — open, targeting `android-port` only.
+
+### GitHub Actions on the work branch
+
+- Run `51004802878` (`Tests`) ended in `action_required`; no jobs were available from the returned run snapshot.
+- Run `51004802956` (`Pull request labels`) ended in `startup_failure`; no jobs started.
+- Run `51004929863` (`Tests`) on the final documentation commit ended in `action_required`; no jobs were available.
+- Run `51004923746` (`Pull request labels`) on the final documentation commit ended in `startup_failure`; no jobs started.
+- The previously known run `50994977832` remains successful at the known `7de47fd` tip, with seven jobs passed.
+
 Only `Byan1306/aeri-android:android-port`. Start from the remote branch tip, including documentation commits. No changes to main or to upstream. [Playback comparison and architecture](PLAYBACK_PARITY.md) · [Build and user guide](README.md).
 
 ## Latest tested code · d4b04cd

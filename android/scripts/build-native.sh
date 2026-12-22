@@ -17,7 +17,7 @@ for row in "aarch64-linux-android arm64-v8a aarch64-linux-android26-clang" "armv
         END { exit (!seen || bad) }
     '
     "$bin/llvm-nm" -D "$library" > "core/target/$target/exports.txt"
-    for method in nativePage nativePreset nativePcm nativePreview; do
+    for method in nativePage nativePreset nativePcm nativePreview nativeEngineLoad nativeEngineControl nativeEngineSeek; do
         grep -F "Java_dev_byan_aeri_NativeCore_$method" "core/target/$target/exports.txt"
     done
     mkdir -p "app/src/main/jniLibs/$abi"
