@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         future.addListener({ runCatching { future.get() }.onSuccess { controller=it }.onFailure { connectionError=true } },ContextCompat.getMainExecutor(this))
         setContent { Aeri(controller,connectionError) }
     }
@@ -86,6 +89,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var songs by remember { mutableStateOf(library.songs()) }
     var playlists by remember { mutableStateOf(library.playlists()) }
     var tab by remember { mutableIntStateOf(0) }
+    var libraryTab by remember { mutableIntStateOf(0) }
+    var homeCategory by remember { mutableStateOf("For you") }
     var full by remember { mutableStateOf(false) }
     var panel by remember { mutableIntStateOf(0) }
     var listId by remember { mutableStateOf<String?>(null) }
@@ -93,6 +98,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var sourceAddress by remember { mutableStateOf("") }
     var youtubeKey by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
+    var searchCategory by remember { mutableStateOf("Songs") }
     var dialog by remember { mutableStateOf("") }
     var editSong by remember { mutableStateOf<Song?>(null) }
     var lyricTarget by remember { mutableStateOf<String?>(null) }
@@ -145,8 +151,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     val panelColor = theme.color("menu", 0xff26222a)
     val mainText = theme.color("text", 0xfff2f0f5)
     val cardRadius = theme.optDouble("radius",8.0).toFloat().dp
-    val navigation = listOf(appearance.label("settings-home","Home"),appearance.label("settings-search","Search"),
-        appearance.label("nav-library","Library"),appearance.label("settings-title","Settings"))
+    val navigation = listOf(
+        appearance.label("settings-home","Home"),
+        appearance.label("settings-search","Explore"),
+        appearance.label("nav-library","Library"),
+        "Jam",
+        appearance.label("settings-title","Settings")
+    )
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0) }
     var duration by remember { mutableLongStateOf(0) }
@@ -564,7 +575,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 }
                 NavigationBar(containerColor=Night){
                     navigation.forEachIndexed{i,label->
-                        val icon=listOf(Icons.Outlined.Home,Icons.Outlined.Search,Icons.Outlined.LibraryMusic,Icons.Outlined.Settings)[i]
+                        val icon=listOf(
+                            Icons.Outlined.Home,
+                            Icons.Outlined.Search,
+                            Icons.Outlined.LibraryMusic,
+                            Icons.Outlined.Group,
+                            Icons.Outlined.Settings
+                        )[i]
                         NavigationBarItem(selected=tab==i,onClick={tab=i;listId=null},icon={
                             val glyph=appearance.icon(i)
                             if (glyph==null) Icon(icon,null)
@@ -633,7 +650,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=24.dp,bottom=18.dp)){
                     item{
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            Column(Modifier.weight(1f)){Text(when(tab){0->"Aeri";1->navigation[1];2->listId?.let{id->playlists.find{it.id==id}?.name}?:"Your library";else->navigation[3]},fontSize=32.sp,fontWeight=FontWeight.Bold)}
+                            Column(Modifier.weight(1f)){Text(when(tab){0->"Aeri";1->"Explore";2->listId?.let{id->playlists.find{it.id==id}?.name}?:"Your library";3->"Jam";else->"Settings"},fontSize=32.sp,fontWeight=FontWeight.Bold)}
                             IconButton(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,"Import audio")}
                         }
                         if(connectionError)Text("Playback service could not connect",color=MaterialTheme.colorScheme.error)
@@ -641,7 +658,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     }
                     when(tab){
                         0->{
-                            item{Surface(color=panelColor,shape=RoundedCornerShape(cardRadius)){Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(accent.copy(alpha=.20f),panelColor))).padding(22.dp)){Button(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,null);Spacer(Modifier.width(6.dp));Text("Import music")};TextButton(onClick={text="";url="";dialog="url"}){Text("Add an authorized audio URL")}}}}
+                            item{AeriBrandHeader(accent){tab=1}}
+                            item{AeriCategoryStrip(accent,listOf("For you","Mixes","Recently played","Favorites","Albums"),homeCategory){homeCategory=it}}
+                            item{Surface(color=panelColor,shape=RoundedCornerShape(cardRadius)){Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(accent.copy(alpha=.20f),panelColor))).padding(20.dp)){Text("Mixes of songs",fontSize=20.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(4.dp));Text(if(songs.isEmpty())"Import authorized tracks or connect a catalog to build mixes." else "Mixes are derived from your library and listening activity.",color=Soft,fontSize=13.sp);Spacer(Modifier.height(12.dp));Row{Button(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,null);Spacer(Modifier.width(6.dp));Text("Import music")};Spacer(Modifier.width(8.dp));TextButton(onClick={text="";url="";dialog="url"}){Text("Add audio URL")}}}}}
                             val recents=songs.filter{it.recent>0}.sortedByDescending{it.recent}
                             item{Section(appearance.label("ui-recently-played","Recently played"))}
                             if(recents.isEmpty())item{Text("Play a song to see it here.",color=Soft)} else items(recents.take(10)){s->SongRow(s,accent,onPlay={play(s,recents)},onMenu={editSong=s;dialog="song"})}
@@ -655,6 +674,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         }
                         1->{
                             item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Song, artist or YouTube link")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
+                            item{AeriCategoryStrip(accent,listOf("Songs","Albums","Artists","Playlists"),searchCategory){category -> searchCategory=category}}
                             item{
                                 OutlinedButton(onClick={
                                     val link=VideoLink.parse(search.trim())
@@ -697,11 +717,27 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 }
                             }
                             item{Section("From your library")}
-                            val results=songs.filter{("${it.title} ${it.artist} ${it.album}").contains(search,true)}
+                            if(searchCategory=="Playlists"){
+                                val matches=playlists.filter{it.name.contains(search,true)}
+                                if(matches.isEmpty())item{Text("No matching playlists in your library.",color=Soft)}
+                                items(matches){p->
+                                    Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{tab=2;libraryTab=0;listId=p.id}){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Filled.QueueMusic,null,tint=accent);Column(Modifier.padding(start=12.dp)){Text(p.name,fontWeight=FontWeight.Bold);Text("${p.tracks.size} tracks",color=Soft)}}}
+                                }
+                            }else{
+                            val results=songs.filter{ song ->
+                                val matches=("${song.title} ${song.artist} ${song.album}").contains(search,true)
+                                matches && when(searchCategory){
+                                    "Albums" -> song.album.isNotBlank()
+                                    "Artists" -> song.artist.isNotBlank()
+                                    else -> true
+                                }
+                            }
                             if(results.isEmpty())item{Text("No matches in your library.",color=Soft)}
                             items(results){s->SongRow(s,accent,onPlay={play(s,results)},onMenu={editSong=s;dialog="song"})}
+                            }
                         }
                         2->{
+                            item{AeriLibraryTabs(libraryTab){libraryTab=it}}
                             val selected=playlists.find{it.id==listId}
                             if(selected!=null){
                                 item{Row{TextButton(onClick={listId=null}){Text("All playlists")};TextButton(onClick={playlists=playlists.filter{it.id!=selected.id};save();listId=null}){Text("Delete playlist")}}}
@@ -709,16 +745,53 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 if(tracks.isEmpty())item{Text("Use a song menu to add a track.",color=Soft)}
                                 items(tracks){s->Row(verticalAlignment=Alignment.CenterVertically){SongRow(s,accent,Modifier.weight(1f),{play(s,tracks)},{editSong=s;dialog="song"});IconButton(onClick={playlists=playlists.map{if(it.id==selected.id)it.copy(tracks=it.tracks-s.id)else it};save()}){Icon(Icons.Filled.Close,"Remove track")}}}
                             }else{
-                                item{Row(verticalAlignment=Alignment.CenterVertically){Section("Playlists",Modifier.weight(1f));TextButton(onClick={text="";dialog="playlist"}){Text("+ New")}}}
-                                items(playlists){p->Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{listId=p.id}){Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Filled.QueueMusic,null,tint=accent);Column(Modifier.padding(start=12.dp).weight(1f)){Text(p.name,fontWeight=FontWeight.Bold);Text("${p.tracks.size} tracks",color=Soft)};Icon(Icons.Filled.ChevronRight,null)}}}
-                                item{Section("Favorites")}
-                                val fav=songs.filter{it.favorite};if(fav.isEmpty())item{Text("Your liked songs appear here.",color=Soft)}
-                                items(fav){s->SongRow(s,accent,onPlay={play(s,fav)},onMenu={editSong=s;dialog="song"})}
-                                item{Section("Imported songs · ${songs.size}")}
-                                items(songs){s->SongRow(s,accent,onPlay={play(s)},onMenu={editSong=s;dialog="song"})}
+                                when(libraryTab){
+                                    0->{
+                                        item{Row(verticalAlignment=Alignment.CenterVertically){Section("Playlists",Modifier.weight(1f));TextButton(onClick={text="";dialog="playlist"}){Text("+ New")}}}
+                                        if(playlists.isEmpty())item{Text("No playlists yet. Create one and add songs from their menus.",color=Soft)}
+                                        items(playlists){p->Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{listId=p.id}){Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Filled.QueueMusic,null,tint=accent);Column(Modifier.padding(start=12.dp).weight(1f)){Text(p.name,fontWeight=FontWeight.Bold);Text("${p.tracks.size} tracks",color=Soft)};Icon(Icons.Filled.ChevronRight,null)}}}
+                                        item{Section("Favorites")}
+                                        val fav=songs.filter{it.favorite};if(fav.isEmpty())item{Text("Your liked songs appear here.",color=Soft)}else items(fav){s->SongRow(s,accent,onPlay={play(s,fav)},onMenu={editSong=s;dialog="song"})}
+                                    }
+                                    1->{
+                                        item{Section("Songs · ${songs.size}")};if(songs.isEmpty())item{Text("Import local audio or connect an authorized catalog.",color=Soft)}
+                                        items(songs){s->SongRow(s,accent,onPlay={play(s)},onMenu={editSong=s;dialog="song"})}
+                                    }
+                                    2->{
+                                        val albums=songs.map{it.album}.filter{it.isNotBlank()}.distinct()
+                                        item{Section("Albums · ${albums.size}")};if(albums.isEmpty())item{Text("No album metadata is available yet.",color=Soft)}
+                                        items(albums){album->
+                                            val tracks=songs.filter{it.album==album}
+                                            Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{tracks.firstOrNull()?.let{play(it,tracks)}}){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){Art(tracks.first(),Modifier.size(54.dp),accent);Column(Modifier.padding(start=12.dp).weight(1f)){Text(album,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis);Text("${tracks.size} tracks",color=Soft)}}}
+                                        }
+                                    }
+                                    else->{
+                                        val artists=songs.map{it.artist}.filter{it.isNotBlank()}.distinct()
+                                        item{Section("Artists · ${artists.size}")};if(artists.isEmpty())item{Text("No artist metadata is available yet.",color=Soft)}
+                                        items(artists){artist->val tracks=songs.filter{it.artist==artist};Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{tracks.firstOrNull()?.let{play(it,tracks)}}){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(54.dp).background(accent.copy(alpha=.35f),CircleShape),contentAlignment=Alignment.Center){Text(artist.take(1).uppercase(),fontWeight=FontWeight.Bold)};Column(Modifier.padding(start=12.dp).weight(1f)){Text(artist,fontWeight=FontWeight.Bold);Text("${tracks.size} tracks",color=Soft)}}}}
+                                    }
+                                }
                             }
                         }
-                        else->{
+                        3->{
+                            item{Section("Jam")}
+                            if(jam==null){
+                                item{Text("Create or join a listening session. No participants or connections are simulated.",color=Soft)}
+                                item{Button(onClick={dialog="jam"}){Text("Create or join Jam")}}
+                            }else{
+                                item{Surface(color=panelColor,shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(16.dp)){Text(jamRoom.status,fontWeight=FontWeight.Bold);Text("Room ${jam?.code ?: ""}",color=Soft);Text(if(jamRoom.members.isEmpty())"No participants reported" else jamRoom.members.joinToString(", "),color=Soft,fontSize=13.sp)}}}
+                                if(jamRoom.isHost){
+                                    item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Guest playback controls");Text("Only controls reported by the Jam relay",color=Soft,fontSize=12.sp)};Switch(checked=jamRoom.control,onCheckedChange={jam?.hostControl(it,jamRoom.allowQueue)})}}
+                                    item{Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Guest queue requests");Text("Only authorized library tracks may be added",color=Soft,fontSize=12.sp)};Switch(checked=jamRoom.allowQueue,onCheckedChange={jam?.hostControl(jamRoom.control,it)})}}
+                                    item{TextButton(onClick={jam?.close(true);jam=null}){Text("End Jam")}}
+                                }else{
+                                    item{TextButton(onClick={if(!jamRoom.isHost)player?.pause();jam?.close();jam=null}){Text("Leave Jam")}}
+                                }
+                            }
+                            item{Section("Current track")}
+                            if(current==null)item{Text("No track is active.",color=Soft)}else item{SongRow(current,accent,onPlay={full=true},{editSong=current;dialog="song"})}
+                        }
+                        4->{
                             if (appearance.themes.isNotEmpty()) item {
                                 Section(appearance.label("settings-themes","Themes"))
                                 TextButton(onClick={dialog="themes"}){Text(theme.getString("name"))}
@@ -898,13 +971,18 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
             "themes" -> AlertDialog(onDismissRequest={dialog=""},
                 title={Text(appearance.label("settings-themes","Themes"))},
-                text={LazyColumn { items(appearance.themes, key={it.getString("id")}) { row ->
-                    TextButton(onClick={
+                text={
+                    AeriThemeGrid(
+                        themes=appearance.themes,
+                        accent=accent,
+                        selectedId=themeId
+                    ) { row ->
                         themeId=row.getString("id")
                         prefs.edit().putString("themeId",themeId).apply()
                         dialog=""
-                    }) { Text(row.getString("name")) }
-                } }},confirmButton={TextButton(onClick={dialog=""}){Text(appearance.label("ui-close","Close"))}})
+                    }
+                },
+                confirmButton={TextButton(onClick={dialog=""}){Text(appearance.label("ui-close","Close"))}})
             "eq" -> {
                 var bands by remember { mutableStateOf(EqSettings.read(context).second) }
                 fun select(name: String, gains: FloatArray? = null) {
