@@ -24,6 +24,8 @@ android {
         versionCode = 1
         versionName = "0.1.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Set only with explicit permission to deliver Aeri's original YTM search responses.
+        resValue("string", "authorized_ytm_search_url", providers.environmentVariable("AERI_AUTHORIZED_YTM_SEARCH_URL").orNull ?: "")
         resValue("string", "cloud_server_url", providers.environmentVariable("AERI_CLOUD_URL").orNull?.takeIf { it.isNotBlank() } ?: "https://aeri-library-sync.oso36676.workers.dev")
     }
     if (hasReleaseKey) {

@@ -9,7 +9,7 @@ object NativeCore {
     @JvmStatic external fun nativePcm(buffer: java.nio.ByteBuffer, size: Int, generation: Long,
         rate: Int, channels: Int, gains: FloatArray): Boolean
     @JvmStatic private external fun nativePage(kind: Int, input: ByteArray): ByteArray?
-    internal enum class Format(val code: Int) { AERI(0), COMMONS(1), YOUTUBE(2), LINK(3), SOURCE(4), THEMES(5) }
+    internal enum class Format(val code: Int) { AERI(0), LINK(3), SOURCE(4), THEMES(5) }
     internal fun page(format: Format, input: ByteArray): org.json.JSONObject {
         check(loaded) { "Native music engine unavailable" }
         require(input.size in 1..2097152)

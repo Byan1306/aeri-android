@@ -1,253 +1,179 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Extracted from src/ytm.rs (ytm-rs). Transport-independent search pagination.
-//! Linked into the mobile Rust crate.
-use serde_json::Value;
+//! Stateless Android adapter to the original Aeri PC search parser and model.
+//! build.rs compiles the declarations from src/ytm.rs and src/model.rs, not
+//! a second catalog implementation. No network access or stream resolution here.
+use serde_json::{Value, json};
 
-fn arr(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or_default()
+#[allow(dead_code)]
+mod model {
+    include!(concat!(env!("OUT_DIR"), "/search_model.rs"));
 }
+use model::{Card, Link, Target, Thumb, Track};
 
-fn runs(v: &Value) -> impl Iterator<Item = &Value> {
-    arr(&v["runs"]).iter()
-}
+// These are desktop account-cache side effects, not search metadata. Android
+// does not have a signed-in desktop account or write its library-toggle cache.
+fn note_library_toggle(_: &str, _: &Value) {}
+fn note_album_playlist(_: &str, _: &Value) {}
+fn podcasts() -> bool { true }
 
-fn text(v: &Value) -> Option<String> {
-    let s: String = runs(v).filter_map(|r| r["text"].as_str()).collect();
-    (!s.is_empty()).then_some(s)
-}
+#[allow(dead_code)]
+mod original {
+    use super::*;
+    include!(concat!(env!("OUT_DIR"), "/ytm_search.rs"));
 
-fn continuation(sec: &Value) -> Option<String> {
-    sec["continuations"][0]["nextContinuationData"]["continuation"]
-        .as_str()
-        .map(str::to_owned)
-}
+    pub(super) fn filter(category: &str) -> Option<Option<Filter>> {
+        Some(match category {
+            "top" => None,
+            "songs" => Some(Filter::Songs),
+            "videos" => Some(Filter::Videos),
+            "albums" => Some(Filter::Albums),
+            "artists" => Some(Filter::Artists),
+            "playlists" => Some(Filter::Playlists),
+            "community" => Some(Filter::Community),
+            "podcasts" => Some(Filter::Podcasts),
+            "episodes" => Some(Filter::Episodes),
+            _ => return None,
+        })
+    }
 
-fn item_token(items: &[Value]) -> Option<String> {
-    items.iter().find_map(|i| {
-        let more = &i["continuationItemRenderer"]["continuationEndpoint"];
-        let commands = arr(&more["commandExecutorCommand"]["commands"]);
-        std::iter::once(more)
-            .chain(commands)
-            .find_map(|c| c["continuationCommand"]["token"].as_str())
-            .map(str::to_owned)
-    })
-}
+    pub(super) fn plan(category: &str, query: &str, continuation: Option<&str>) -> Option<Value> {
+        let filter = filter(category)?;
+        if let Some(token) = continuation {
+            if filter.is_none() || token.is_empty() || token.len() > 4096 { return None; }
+            return Some(json!({"continuation":token}));
+        }
+        if query.trim().is_empty() || query.chars().count() > 200 { return None; }
+        let mut body = json!({"query":query});
+        if let Some(filter) = filter {
+            body["params"] = json!(filter.params());
+        }
+        Some(body)
+    }
 
-pub fn search_page_rows(v: &Value) -> (Vec<&Value>, Option<String>) {
-    let mut rows = Vec::new();
-    let mut token = None;
-    let tabs = arr(&v["contents"]["tabbedSearchResultsRenderer"]["tabs"]);
-    let tab = tabs
-        .iter()
-        .find(|t| t["tabRenderer"]["selected"] == true)
-        .or(tabs.first())
-        .unwrap_or(&Value::Null);
-    let section = &tab["tabRenderer"]["content"]["sectionListRenderer"];
-    let sections = arr(&section["contents"]);
-    if !sections.is_empty() {
-        for s in sections {
-            let shelf = &s["musicShelfRenderer"];
-            if shelf.is_null() {
-                continue;
+    pub(super) fn parse(category: &str, response: &Value) -> Option<Value> {
+        let filter = filter(category)?;
+        // Reject errors and unexpected payloads, rather than presenting an
+        // access failure or different provider response as zero songs.
+        if !response.is_object() || response.get("error").is_some() ||
+            !(response["contents"]["tabbedSearchResultsRenderer"]["tabs"].is_array()
+                || response["continuationContents"]["musicShelfContinuation"].is_object()
+                || response["continuationContents"]["sectionListContinuation"].is_object()
+                || response["onResponseReceivedActions"].is_array()) { return None; }
+        let mut tracks = Vec::new();
+        let mut cards = Vec::new();
+        let mut spelling = None;
+        let mut top = None;
+        let mut continuation = None;
+        match filter {
+            None => {
+                let lead = parse_lead(response);
+                top = lead.top;
+                spelling = lead.spelling.map(|s| match s {
+                    Spelling::ShowingFor(q) => json!({"kind":"showingFor","query":q}),
+                    Spelling::DidYouMean(q) => json!({"kind":"didYouMean","query":q}),
+                });
+                cards.extend(lead.artists);
+                cards.extend(lead.albums);
+                cards.extend(lead.playlists);
             }
-            let items = arr(&shelf["contents"]);
-            rows.extend(items.iter());
-            token = token
-                .or_else(|| continuation(shelf))
-                .or_else(|| item_token(items));
-        }
-        return (rows, token.or_else(|| continuation(section)));
-    }
-    let appended = arr(&v["onResponseReceivedActions"])
-        .iter()
-        .map(|a| arr(&a["appendContinuationItemsAction"]["continuationItems"]))
-        .find(|a| !a.is_empty())
-        .unwrap_or_default();
-    if !appended.is_empty() {
-        rows.extend(appended.iter());
-        return (rows, item_token(appended));
-    }
-    let shelf = &v["continuationContents"]["musicShelfContinuation"];
-    if !shelf.is_null() {
-        let items = arr(&shelf["contents"]);
-        rows.extend(items.iter());
-        return (rows, continuation(shelf).or_else(|| item_token(items)));
-    }
-    // A continuation of a whole section, as the library's searches come back.
-    let sec = &v["continuationContents"]["sectionListContinuation"];
-    for s in arr(&sec["contents"]) {
-        let shelf = &s["musicShelfRenderer"];
-        let items = arr(&shelf["contents"]);
-        rows.extend(items.iter());
-        token = token
-            .or_else(|| continuation(shelf))
-            .or_else(|| item_token(items));
-    }
-    (rows, token.or_else(|| continuation(sec)))
-}
-
-fn seconds(value: &str) -> Option<u32> {
-    let mut fields = value.split(':');
-    let first = fields.next()?.parse::<u32>().ok()?;
-    let minutes = fields.next()?.parse::<u32>().ok()?;
-    if minutes >= 60 {
-        return None;
-    }
-    let value = first.checked_mul(60)?.checked_add(minutes)?;
-    let result = if let Some(last) = fields.next() {
-        let n = last.parse::<u32>().ok()?;
-        if n >= 60 {
-            return None;
-        }
-        value.checked_mul(60)?.checked_add(n)?
-    } else {
-        value
-    };
-    (fields.next().is_none() && result <= 86400).then_some(result)
-}
-
-/// Convert search rows into the mobile catalog schema.
-pub fn search_tracks(response: &Value) -> Value {
-    let (rows, next) = search_page_rows(response);
-    let mut tracks = Vec::new();
-    for row in rows {
-        let r = &row["musicResponsiveListItemRenderer"];
-        let cols = arr(&r["flexColumns"]);
-        let Some(first) = cols.first() else { continue };
-        let title_col = &first["musicResponsiveListItemFlexColumnRenderer"]["text"];
-        let Some(title) = text(title_col) else {
-            continue;
-        };
-        let Some(id) = r["playlistItemData"]["videoId"].as_str().or_else(|| {
-            runs(title_col)
-                .find_map(|run| run["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str())
-        }) else {
-            continue;
-        };
-        if !crate::valid_video_id(id.as_bytes()) {
-            continue;
-        }
-        if title.trim().is_empty()
-            || title.chars().count() > 256
-            || tracks.iter().any(|track: &Value| track["id"] == id)
-        {
-            continue;
-        }
-        let mut artists = Vec::new();
-        let mut album = None;
-        let mut duration = r["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]
-            ["text"]["runs"][0]["text"]
-            .as_str()
-            .and_then(seconds);
-        for (index, col) in cols.iter().enumerate().skip(1) {
-            let mut credits = index == 1;
-            for run in runs(&col["musicResponsiveListItemFlexColumnRenderer"]["text"]) {
-                let name = run["text"].as_str().unwrap_or_default().trim();
-                if name == "•" {
-                    credits &= artists.is_empty();
-                    continue;
-                }
-                if name.is_empty() {
-                    continue;
-                }
-                let kind = run["navigationEndpoint"]["browseEndpoint"]
-                    ["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]
-                    ["pageType"]
-                    .as_str();
-                match kind {
-                    Some("MUSIC_PAGE_TYPE_ALBUM") => album = Some(name),
-                    Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") => {
-                        if !artists.contains(&name) {
-                            artists.push(name)
-                        }
+            Some(Filter::Songs | Filter::Videos) => {
+                let page = track_page(response);
+                tracks = page.tracks;
+                continuation = page.continuation;
+            }
+            Some(filter) => {
+                let (rows, next) = search_page_rows(response);
+                continuation = next;
+                for item in &rows {
+                    let row = &item["musicResponsiveListItemRenderer"];
+                    if matches!(filter, Filter::Episodes) {
+                        tracks.extend(episode_row(row));
+                    } else if let Some(card) = list_card(row) {
+                        let matches = match filter {
+                            Filter::Albums => matches!(card.target, Target::Album(_)),
+                            Filter::Artists => matches!(card.target, Target::Artist(_)),
+                            Filter::Playlists | Filter::Community | Filter::Podcasts => matches!(card.target, Target::Playlist(_)),
+                            _ => false,
+                        };
+                        if matches { cards.push(card); }
                     }
-                    None if seconds(name).is_some() => {
-                        duration = duration.or_else(|| seconds(name))
-                    }
-                    None if credits
-                        && !matches!(
-                            name,
-                            "Song"
-                                | "Video"
-                                | "Episode"
-                                | "Canción"
-                                | "Episodio"
-                                | "&"
-                                | ","
-                                | "y"
-                                | "and"
-                                | "feat."
-                        )
-                        && !artists.contains(&name) =>
-                    {
-                        artists.push(name)
-                    }
-                    _ => {}
                 }
             }
         }
-        tracks.push(serde_json::json!({"id":id,"title":title,"artist":artists.join(", "),"album":album,"duration":duration}));
-        if tracks.len() == 200 {
-            break;
-        }
+        tracks.retain(|track| crate::valid_video_id(track.id.as_bytes()) && !track.title.trim().is_empty());
+        // Do not reinterpret the model as a playable URL. All IDs, artist links,
+        // album links, all thumbnail sizes and original flags cross JNI intact.
+        Some(json!({"category": category, "tracks":tracks, "cards":cards, "top":top,
+                    "spelling":spelling, "continuation":continuation}))
     }
-    serde_json::json!({"tracks":tracks,"continuation":next})
+}
+
+pub fn process(request: &Value) -> Option<Value> {
+    let category = request["category"].as_str()?;
+    match request["op"].as_str()? {
+        "plan" => original::plan(category, request["query"].as_str()?, request["continuation"].as_str()),
+        "parse" => original::parse(category, request.get("response")?),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Reuse the actual trimmed response fixture checked into Aeri PC.
+    include!(concat!(env!("OUT_DIR"), "/search_fixture.rs"));
+
     #[test]
-    fn parses_song_and_skips_non_song() {
-        let response = serde_json::json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
-            {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"Abc123-_xyz"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Test song"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"Album"}]}}}]}},
-            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
-        ]}}]});
-        let result = search_tracks(&response);
-        assert_eq!(result["tracks"].as_array().unwrap().len(), 1);
-        assert_eq!(result["tracks"][0]["artist"], "Artist");
-        assert_eq!(result["continuation"], "next");
+    fn original_track_schema_and_pagination() {
+        let row: Value = serde_json::from_str(SEARCH_ROW).unwrap();
+        let response = json!({"continuationContents":{"musicShelfContinuation":{
+            "contents":[row],"continuations":[{"nextContinuationData":{"continuation":"P3"}}]
+        }}});
+        let result = process(&json!({"op":"parse","category":"songs","response":response})).unwrap();
+        let track = &result["tracks"][0];
+        assert_eq!(track["id"], "_l3v7ZyJZUI");
+        assert_eq!(track["title"], "Blinding Lights");
+        assert_eq!(track["artists"][0]["name"], "Emily Dawn");
+        assert_eq!(track["artists"][0]["id"], "UCpTBon3nXs5Y4OuFVr2q6Ug");
+        assert_eq!(track["artists"].as_array().unwrap().len(), 3);
+        assert_eq!(track["album"]["id"], "MPREb_91LK9pVGLhy");
+        assert_eq!(track["album"]["name"], "Blinding Lights");
+        assert_eq!(track["thumbs"][0]["url"], "https://yt3.googleusercontent.com/JzRduI");
+        assert_eq!(track["duration"], 172);
+        assert_eq!(track["plays"], 2800);
+        assert_eq!(result["continuation"], "P3");
+        assert!(track.get("uri").is_none());
+        let bad_row = SEARCH_ROW.replace("2:52", "4294967295:01");
+        let malformed = json!({"continuationContents":{"musicShelfContinuation":{
+            "contents":[serde_json::from_str::<Value>(&bad_row).unwrap()]
+        }}});
+        let result = process(&json!({"op":"parse","category":"songs","response":malformed})).unwrap();
+        assert!(result["tracks"][0]["duration"].is_null());
     }
-}
 
-/// Anonymous search request body, adapted from the original WEB_REMIX transport.
-/// The caller supplies the current web client version and visitor data.
-pub fn search_request(query: &str, version: &str, visitor: &str, hl: &str, gl: &str) -> Value {
-    serde_json::json!({
-        "query": query,
-        "params": "EgWKAQIIAWoQEAMQBBAJEAoQBRAREBAQFQ%3D%3D",
-        "context": {
-            "client": {"clientName":"WEB_REMIX","clientVersion":version,
-                "platform":"DESKTOP","originalUrl":"https://music.youtube.com",
-                "visitorData":visitor,"hl":hl,"gl":gl},
-            "request":{"useSsl":true},
-            "user":{"lockedSafetyMode":false}
-        }
-    })
-}
+    #[test]
+    fn original_filter_plans_and_access_failure() {
+        let songs = process(&json!({"op":"plan","category":"songs","query":"Música 🎵"})).unwrap();
+        let videos = process(&json!({"op":"plan","category":"videos","query":"Música 🎵"})).unwrap();
+        assert_eq!(songs["query"], "Música 🎵");
+        assert_ne!(songs["params"], videos["params"]);
+        assert_eq!(process(&json!({"op":"plan","category":"songs","query":"","continuation":"P3"})).unwrap(), json!({"continuation":"P3"}));
+        assert!(process(&json!({"op":"plan","category":"unknown","query":"music"})).is_none());
+        assert!(process(&json!({"op":"parse","category":"songs","response":{"error":{"code":403}}})).is_none());
+        assert!(process(&json!({"op":"parse","category":"songs","response":{"items":[]}})).is_none());
+        assert!(process(&json!({"op":"parse","category":"songs","response":{"contents":{}}})).is_none());
+    }
 
-#[test]
-fn search_request_preserves_query() {
-    let body = search_request("canción & música", "1.0", "", "es", "CR");
-    assert_eq!(body["query"], "canción & música");
-    assert_eq!(body["context"]["client"]["clientName"], "WEB_REMIX");
-    assert_eq!(body["context"]["client"]["gl"], "CR");
-}
-
-#[test]
-fn selected_tab_and_credits() {
-    use serde_json::json;
-    let row = json!({"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"Abc123-_xyz"},"flexColumns":[
-        {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Test"}]}}},
-        {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Canción"},{"text":" • "},{"text":"Ana"},{"text":" & "},{"text":"Luz"},{"text":" • "},{"text":"Album","navigationEndpoint":{"browseEndpoint":{"browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}},{"text":"1:02:03"}]}}}
-    ]}});
-    let response = json!({"contents":{"tabbedSearchResultsRenderer":{"tabs":[{},{"tabRenderer":{"selected":true,"content":{"sectionListRenderer":{"contents":[{"musicShelfRenderer":{"contents":[row,row]}}],"continuations":[{"nextContinuationData":{"continuation":"more"}}]}}}}]}}});
-    let result = search_tracks(&response);
-    assert_eq!(result["tracks"].as_array().unwrap().len(), 1);
-    assert_eq!(result["tracks"][0]["duration"], 3723);
-    assert_eq!(result["tracks"][0]["album"], "Album");
-    assert_eq!(result["tracks"][0]["artist"], "Ana, Luz");
-    assert_eq!(result["continuation"], "more");
-    assert_eq!(seconds("1:60"), None);
-    assert_eq!(seconds("4294967295:01"), None);
+    #[test]
+    fn original_artist_card_keeps_target() {
+        let row = json!({"musicResponsiveListItemRenderer":{
+            "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist name"}]}}}],
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"UCtest","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}
+        }});
+        let response=json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[row]}}]});
+        let result=process(&json!({"op":"parse","category":"artists","response":response})).unwrap();
+        assert_eq!(result["cards"][0]["target"]["Artist"], "UCtest");
+        assert_eq!(result["cards"][0]["title"], "Artist name");
+        assert!(result["tracks"].as_array().unwrap().is_empty());
+    }
 }

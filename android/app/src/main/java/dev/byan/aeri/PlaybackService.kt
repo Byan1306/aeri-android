@@ -63,7 +63,7 @@ class PlaybackService : MediaSessionService() {
         val ids=org.json.JSONArray()
         for (i in 0 until p.mediaItemCount) {
             val item = p.getMediaItemAt(i)
-            if (item.localConfiguration?.uri?.scheme == "aerisource" || SourcePlayback.song(item.mediaId) != null) return
+            if (item.localConfiguration?.uri?.scheme == "aerisource") return
             ids.put(item.mediaId)
         }
         getSharedPreferences("playback",MODE_PRIVATE).edit()

@@ -25,13 +25,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Install independent audio verification tools
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Rust and real source checks
+      - name: Original Rust catalog parser checks
         run: |
           cargo test --manifest-path android/core/Cargo.toml --locked
           cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
-          bash android/scripts/smoke-music.sh
       - name: Compile Android native targets
         run: |
           set -euo pipefail
@@ -53,7 +50,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Real music playback through Android service
+      - name: JNI catalog and playback engine regression tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -61,7 +58,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=true -Pandroid.testInstrumentationRunnerArguments.class=dev.byan.aeri.MusicEngineTest,dev.byan.aeri.AeriSourceTest,dev.byan.aeri.PlaybackEngineTest,dev.byan.aeri.LivePlaybackTest
+            gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.byan.aeri.MusicEngineTest,dev.byan.aeri.AeriSourceTest,dev.byan.aeri.PlaybackEngineTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,19 +66,3 @@ jobs:
           path: |
             android/app/build/reports/tests/
             android/app/build/reports/androidTests/
-      - name: Prepare ARM64-only development APK after emulator tests pass
-        run: |
-          set -euo pipefail
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/arm64.apk"
-          zip -q -d "$RUNNER_TEMP/arm64.apk" 'lib/x86_64/*' 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/MANIFEST.MF' || true
-          align="$ANDROID_HOME/build-tools/35.0.0/zipalign"
-          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$align" -P 16 -f 4 "$RUNNER_TEMP/arm64.apk" "$RUNNER_TEMP/aligned.apk"
-          "$signer" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --out aeri-functional-music-arm64-debug.apk "$RUNNER_TEMP/aligned.apk"
-          "$signer" verify --verbose aeri-functional-music-arm64-debug.apk
-          unzip -Z1 aeri-functional-music-arm64-debug.apk | grep -Fx 'lib/arm64-v8a/libaeri_core.so'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: functional-music-arm64-debug
-          path: aeri-functional-music-arm64-debug.apk
-          if-no-files-found: error

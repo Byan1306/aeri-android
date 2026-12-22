@@ -1,72 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.byan.aeri
 
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
-import java.util.Locale
 
+/** Regression fixtures captured and committed by Aeri PC; not live search results. */
 class MusicEngineTest {
-    @Test fun providerBoundariesAndPagination() {
-        val locale = Locale.forLanguageTag("es-CR")
-        val query = "Música & 🎵"
-        val youtube = MusicSearch.request(query,"test-only-key","page+x",locale)
-        assertEquals("true",youtube.url.queryParameter("videoEmbeddable"))
-        assertEquals("true",youtube.url.queryParameter("videoSyndicated"))
-        assertEquals("CR",youtube.url.queryParameter("regionCode"))
-        assertEquals("es",youtube.url.queryParameter("relevanceLanguage"))
-        assertEquals(query,youtube.url.queryParameter("q"))
-        assertEquals("page+x",youtube.url.queryParameter("pageToken"))
-        assertFalse(youtube.url.toString().contains("test-only-key"))
-        val commons = MusicSearch.request(query,null,"2",locale)
-        assertEquals("2",commons.url.queryParameter("page"))
-        assertEquals("12",commons.url.queryParameter("page_size"))
-        assertEquals("wikimedia_audio",commons.url.queryParameter("source"))
-        assertEquals("cc0,pdm",commons.url.queryParameter("license"))
-        val error="""{"error":{"code":"cirrussearch-too-busy-error"}}"""
-        assertTrue(runCatching{MusicSearch.decode("test",false,error.toByteArray())}.exceptionOrNull() is MusicSearch.ProviderBusy)
-        assertNull(commons.header("X-Goog-Api-Key"))
-    }
+    private fun fixture()=InstrumentationRegistry.getInstrumentation().context.assets
+        .open("ytm/search-row.json").use{it.readBytes()}
 
-    @Test fun discoverOnlyVerifiedCommonsCandidates() {
-        val payload="""{"page":1,"page_count":3,"results":[
-            {"source":"wikimedia_audio","license":"cc0","filetype":"ogg","foreign_landing_url":"https://commons.wikimedia.org/w/index.php?curid=42"},
-            {"source":"wikimedia_audio","license":"pdm","filetype":"mid","foreign_landing_url":"https://commons.wikimedia.org/w/index.php?curid=43"},
-            {"source":"wikimedia_audio","license":"by","filetype":"ogg","foreign_landing_url":"https://commons.wikimedia.org/w/index.php?curid=44"},
-            {"source":"wikimedia_audio","license":"cc0","filetype":"ogg","foreign_landing_url":"https://commons.wikimedia.org.example/w/index.php?curid=45"},
-            {"source":"wikimedia_audio","license":"cc0","filetype":"ogg","foreign_landing_url":"https://user@commons.wikimedia.org/w/index.php?curid=46"}]}"""
-        val discovery=MusicSearch.discover(payload.toByteArray(),1)
-        assertEquals(listOf("42"),discovery.ids)
-        assertEquals("2",discovery.next)
-        val verify=MusicSearch.verifyRequest(discovery.ids)
-        assertEquals("commons.wikimedia.org",verify.url.host)
-        assertEquals("42",verify.url.queryParameter("pageids"))
-    }
-
-    @Test fun nativeSearchToMediaItem() {
+    @Test fun originalCatalogMetadataCrossesJniWithoutAudio() {
         assertTrue(NativeCore.loaded)
-        val data = """{"query":{"pages":[{"pageid":42,"title":"File:Música 🎵.ogg","imageinfo":[{
-            "mime":"application/ogg","url":"https://upload.wikimedia.org/wikipedia/commons/a/ab/test.ogg?utm_source=x",
-            "extmetadata":{"LicenseShortName":{"value":"CC0"},"Artist":{"value":"<b>A &amp; B</b>"}}}]}]},
-            "continue":{"gsroffset":24}}"""
-        val page = MusicSearch.decode("test",false,data.toByteArray())
-        val song = page.audio.single()
-        assertEquals("24",page.next)
-        assertEquals("Música 🎵",song.title)
-        assertEquals("A & B",song.artist)
-        assertEquals("commons-42",song.item().mediaId)
-        assertEquals("https://upload.wikimedia.org/wikipedia/commons/a/ab/test.ogg",song.item().localConfiguration?.uri.toString())
-        assertFalse(song.downloadable)
-        try {
-            assertTrue(SourcePlayback.setRecordings(listOf(song)))
-            assertEquals(song,SourcePlayback.song(song.id))
-            assertFalse(SourcePlayback.setRecordings(listOf(song.copy(licenseUrl=""))))
-            assertFalse(SourcePlayback.setRecordings(listOf(song.copy(uri="https://example.org/test.ogg"))))
-        } finally { SourcePlayback.clear() }
-        val yt = MusicSearch.decode("test",true,
-            """{"items":[{"id":{"videoId":"Abc123-_xyz"},"snippet":{"title":"A &amp; B","thumbnails":{"high":{"url":"https://i.ytimg.com/vi/Abc123-_xyz/hqdefault.jpg"}}}}]}""".toByteArray())
-        assertEquals("A & B",yt.videos.single().title)
-        assertEquals("https://i.ytimg.com/vi/Abc123-_xyz/hqdefault.jpg",yt.videos.single().artwork)
-        assertTrue(yt.audio.isEmpty())
-        assertNull(yt.next)
+        val page=MusicSearch.decode("Blinding Lights",MusicSearch.Category.SONGS,fixture())
+        val track=page.tracks.single()
+        assertEquals("_l3v7ZyJZUI",track.id)
+        assertEquals("Blinding Lights",track.title)
+        assertEquals("Emily Dawn, Vive, Sandy Beach",track.artist)
+        assertEquals("UCpTBon3nXs5Y4OuFVr2q6Ug",track.artists.first().id)
+        assertEquals("Blinding Lights",track.album?.name)
+        assertEquals("MPREb_91LK9pVGLhy",track.album?.id)
+        assertEquals(172,track.duration)
+        assertEquals(2800L,track.plays)
+        assertEquals("https://yt3.googleusercontent.com/JzRduI",track.artwork)
+        assertEquals("P3",page.next)
+        assertNull(track.authorized(emptyList()))
+        val unrelated=Song("unrelated",track.title,track.artist,"https://example.org/audio.ogg")
+        val prohibited=unrelated.copy(id="yt",videoId=track.id,uri="https://rr1.googlevideo.com/audio")
+        assertNull(track.authorized(listOf(unrelated,prohibited)))
+        val linked=unrelated.copy(id="authorized",videoId=track.id)
+        assertEquals(linked,track.authorized(listOf(unrelated,prohibited,linked)))
+        assertEquals(listOf(linked),page.playableQueue(listOf(unrelated,prohibited,linked)))
+    }
+
+    @Test fun originalSearchRequestContractAndNoSilentFallback() {
+        val songs=MusicSearch.Category.SONGS
+        val query="Música & 🎵"
+        val plan=MusicSearch.plan(query,songs,null)
+        assertEquals(query,plan.getString("query"))
+        assertNotEquals(plan.getString("params"),MusicSearch.plan(query,MusicSearch.Category.VIDEOS,null).getString("params"))
+        assertFalse(MusicSearch.plan(query,MusicSearch.Category.TOP,null).has("params"))
+        assertEquals("P3",MusicSearch.plan(query,songs,"P3").getString("continuation"))
+        assertTrue(runCatching{MusicSearch.request("",songs,plan)}.exceptionOrNull() is MusicSearch.NotAuthorized)
+        assertTrue(runCatching{MusicSearch.request("https://music.youtube.com/youtubei/v1/search",songs,plan)}.isFailure)
+        assertTrue(runCatching{MusicSearch.decode(query,songs,"""{"error":{"code":403}}""".toByteArray())}.isFailure)
+        assertTrue(runCatching{MusicSearch.decode(query,songs,"""{"items":[]}""".toByteArray())}.isFailure)
+        runBlocking {
+            var calls=0
+            val page=MusicSearch.search(query,songs,"P3"){body ->
+                calls++
+                assertEquals("P3",body.getString("continuation"))
+                fixture()
+            }
+            assertEquals(1,calls)
+            assertNull(page.next) // repeated token is terminal, not an infinite loop
+            assertEquals("_l3v7ZyJZUI",page.tracks.single().id)
+            assertTrue(runCatching{MusicSearch.search(query,songs,null,"")}.exceptionOrNull() is MusicSearch.NotAuthorized)
+        }
     }
 }
