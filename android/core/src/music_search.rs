@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Extracted from src/ytm.rs (ytm-rs). Transport-independent search pagination.
-//! Staged for Android integration; not yet linked into the JNI crate.
+//! Linked into the mobile Rust crate.
 use serde_json::Value;
 
 fn arr(v: &Value) -> &[Value] {
@@ -64,4 +64,45 @@ pub fn search_page_rows(v: &Value) -> (Vec<Value>, Option<String>) {
         token = token.or_else(|| continuation(shelf)).or_else(|| item_token(items));
     }
     (rows, token.or_else(|| continuation(sec)))
+}
+
+/// Convert search rows into the mobile catalog schema.
+pub fn search_tracks(response: &Value) -> Value {
+    let (rows, next) = search_page_rows(response);
+    let mut tracks = Vec::new();
+    for row in rows {
+        let r = &row["musicResponsiveListItemRenderer"];
+        let cols = arr(&r["flexColumns"]);
+        let Some(first) = cols.first() else { continue };
+        let title_col = &first["musicResponsiveListItemFlexColumnRenderer"]["text"];
+        let Some(title) = text(title_col) else { continue };
+        let Some(id) = r["playlistItemData"]["videoId"].as_str().or_else(|| runs(title_col).find_map(|run| run["navigationEndpoint"]["watchEndpoint"]["videoId"].as_str())) else { continue };
+        if !crate::valid_video_id(id.as_bytes()) { continue; }
+        let mut artists = Vec::new();
+        if let Some(second) = cols.get(1) {
+            for run in runs(&second["musicResponsiveListItemFlexColumnRenderer"]["text"]) {
+                let name = run["text"].as_str().unwrap_or_default().trim();
+                if name == "•" { if !artists.is_empty() { break; } else { continue; } }
+                if !name.is_empty() && !matches!(name, "Song" | "Video" | "Episode") { artists.push(name); }
+            }
+        }
+        tracks.push(serde_json::json!({"id":id,"title":title,"artist":artists.join(" ")}));
+    }
+    serde_json::json!({"tracks":tracks,"continuation":next})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_song_and_skips_non_song() {
+        let response = serde_json::json!({"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[
+            {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"Abc123-_xyz"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Test song"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"Album"}]}}}]}},
+            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"next"}}}}
+        ]}}]});
+        let result = search_tracks(&response);
+        assert_eq!(result["tracks"].as_array().unwrap().len(),1);
+        assert_eq!(result["tracks"][0]["artist"],"Artist");
+        assert_eq!(result["continuation"],"next");
+    }
 }
