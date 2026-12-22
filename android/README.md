@@ -16,3 +16,27 @@ the desktop backend, full library/history service, desktop egui UI, or Android M
 file playback adapter with the original mixer-side DSP, seek, pause, volume and EQ. Decoder input is a seekable, app-readable file; Android SAF
 descriptor adaptation and network input remain pending. The source and DSP are
 reused, not replaced. No builds or device tests were run during this implementation pass.
+
+## Original music search port (uncompiled)
+
+The Android core now directly includes the original `src/ytm.rs` parser and
+`src/model.rs` metadata models. `catalog.rs` exposes the original song
+search with continuation, filtered categories (songs/videos/albums/artists/
+playlists/community/podcasts/episodes), and the original unfiltered Top result
+and spelling correction. JNI `NativeCore.searchMusic`, `searchMore` and
+`searchLead` return structured JSON rather than inventing a separate catalog.
+
+`ytm_transport.rs` is an Android-only adapter to Aeri's WEB_REMIX request
+contract; it does **not** yet reuse the full desktop `ytmapi.rs` logic.
+Authentication, secure account persistence, signed-in library and stream
+resolution are not wired: signed-in requests deliberately return errors rather
+than silently dropping to a different provider. The original `src/ytm.rs`
+algorithm is compiled by path; minimal collection/artist types copied from
+`src/backend.rs` remain a transitional dependency until the backend is split
+into platform-independent modules. The existing Rodio/CPAL/Opus/DSP file
+playback path remains unchanged. Search results do not imply that audio can be
+resolved or legally streamed.
+
+No builds, device tests, live request validations, or audio playback checks
+were performed for these commits. A host Android app, lifecycle, MediaSession,
+audio focus, SAF, original egui UI and secure account integration remain pending.
