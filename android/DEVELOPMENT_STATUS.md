@@ -2,13 +2,19 @@
 
 Only `Byan1306/aeri-android:android-port`. Start from the remote branch tip, including documentation commits. No changes to main or to upstream. [Playback comparison and architecture](PLAYBACK_PARITY.md) · [Build and user guide](README.md).
 
+## Latest tested code · d4b04cd
+
+🟢 [Actions 50985773586](https://github.com/Byan1306/aeri-android/actions/runs/50985773586) completed all seven jobs successfully on 2026-12-22 UTC. The branch tip includes documentation-only commits after [this build](https://github.com/Byan1306/aeri-android/commit/d4b04cd6967c1d79b8199735e6d4a522118b0038).
+
+- [Development APK in ZIP](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/artifacts/17516552849) · app-debug.apk · 24,720,150 bytes · debug signature v2 verified in CI. SHA-256 after downloading matched CI, `f85f715e2df8ad639277293a3b20ff8bbf59448d297bf140bece77214edd1253`. Verified JNI export in arm64-v8a, armeabi-v7a, x86 and x86_64, and no DASH fixtures packaged. The separate R8 unsigned release check produced 6,275,139 bytes. It is not the downloadable debug build.
+- [Emulator HTML report](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/artifacts/17516858689) · [job](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/job/157405291137) · Android 15 API 35 x86_64 · 27 passed, zero failures and zero ignored. LivePlaybackTest ran with aeriLive=true and passed in 9.143 seconds. It exercised the original source protocol via scripted manifest/search/stream JSON, Rust JNI, MediaController, PlaybackService and the production HTTPS loader. Media3 played a six-second public-domain [Für Elise sample](https://commons.wikimedia.org/wiki/Special:Redirect/page/160946030) to completion. The test checked playing state, final position, track ID and the visible title. It does not prove live add-on discovery, YouTube playback, physical audio output or PC parity.
+
 ## Evidence and priority
 
 The priority is standalone in-app playback with the portable desktop logic. Keep the existing Jam, cloud, search and performance work. Full PC parity remains open.
 
 - 🟢 [fbc5dfd](https://github.com/Byan1306/aeri-android/actions/runs/50985074077) passed all seven jobs. [25 Android tests passed](https://github.com/Byan1306/aeri-android/actions/runs/50985074077/artifacts/17516861091) on API 35 x86_64 with zero ignored. The two PlaybackEngineTest paths used generated PCM. [Debug APK](https://github.com/Byan1306/aeri-android/actions/runs/50985074077/artifacts/17516142387).
 - 🟢 [f0d2298](https://github.com/Byan1306/aeri-android/actions/runs/50985395086) passed seven jobs and [26/26 emulator tests](https://github.com/Byan1306/aeri-android/actions/runs/50985395086/artifacts/17517256160), including relative DASH fragments and AAC decoding to end of stream. The [debug APK](https://github.com/Byan1306/aeri-android/actions/runs/50985395086/artifacts/17517226328) SHA-256 matched 3bc7800b80e3f79259d54c75a3fb89199f584a7014681644c5eea87b3a89442e after download. All four ELF libraries export nativePage. No DASH fixtures in the APK.
-- 🔵 [d4b04cd](https://github.com/Byan1306/aeri-android/actions/runs/50985773586) enables live audio for this run. Inspect the emulator reports before changing status.
 - 🟢 23 host Rust tests including 10 original desktop tests, strict Clippy and locked builds. The five shared source files were compared byte for byte with [upstream 6401346](https://github.com/grapedjuice/ytm-rs/tree/64013465633b47a5571377937e301a7be4128304). CI checks Kotlin unit tests, lint, 15 desktop bridge tests, two Python cloud tests, one Worker test, all four native ABIs, the debug signature and an optimized unsigned release.
 - 🟢 Host JNI with Java -Xcheck:jni rejected malformed and oversized input. The live Commons script returned 12 eligible recordings over two pages and probed Vorbis at 44.1 kHz. A separate host JVM with Android types substituted ran the Kotlin client and JNI, fetched six tracks on each page and downloaded a six-second Vorbis sample (Commons 160946030, 48 kHz, 222643 bytes). FFmpeg decoded the complete file. The add-on metadata for this sample was simulated.
 - 🟡 Desktop add-on protocol over public HTTPS. Native selection, version matching, duration filtering, endpoint construction, renewal, URL and DNS checks are implemented. Confirm a real authorized add-on, provider-specific options, automatic inline renewal and consecutive tracks. Selection currently plays one temporary track. No automatic multi-source takeover, PC cache or gapless handoff.
@@ -30,6 +36,7 @@ The priority is standalone in-app playback with the portable desktop logic. Keep
 | c2949b2, e7fc050, 3586a5f | [DNS, Kotlin source protocol and Media3 loader](https://github.com/Byan1306/aeri-android/actions/runs/50984882535). 24/25 passed with the same placeholder assertion. |
 | fbc5dfd, 480046a, f0d2298 | The UI test now types a link and checks button state. Shared desktop history and URL expiry. Added generated test-only AAC and MPD. |
 | d4b04cd, 2f73333 | Opt-in live playback, consistent add-on user agent and desktop parity audit. |
+| 6bc7b7c, 9210723 | Test results, resume commands and independent APK checks. |
 
 ## Resume here
 
