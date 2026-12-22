@@ -39,7 +39,8 @@ impl Api {
     pub fn set_restricted(&self, on: bool) {
         self.restricted.store(on, std::sync::atomic::Ordering::Relaxed);
     }
-    pub fn account(&self) -> Option<()> { None }
+    pub fn account(&self) -> Option<std::sync::Arc<crate::webmusic::Session>> { None }
+    pub fn epoch(&self) -> u64 { 0 }
     pub async fn call(&self, endpoint: &str, mut body: Value, auth: bool) -> anyhow::Result<Value> {
         anyhow::ensure!(!auth, "signed-in Aeri requests require the original secure session adapter");
         anyhow::ensure!(!endpoint.contains('/') || endpoint == "music/get_search_suggestions", "invalid InnerTube endpoint");
@@ -76,6 +77,18 @@ impl Api {
             }
         }
         Ok(value)
+    }
+    pub async fn call_with(&self, endpoint: &str, body: Value, account: Option<&crate::webmusic::Session>) -> anyhow::Result<Value> {
+        self.call(endpoint, body, account.is_some()).await
+    }
+    pub async fn call_as_google_account(&self, _endpoint: &str, _body: Value) -> anyhow::Result<Value> {
+        anyhow::bail!("Google-account requests require the original signed-in session adapter")
+    }
+    pub async fn call_youtube_signed_in(&self, _endpoint: &str, _body: Value) -> anyhow::Result<Value> {
+        anyhow::bail!("signed-in YouTube requests require the original secure session adapter")
+    }
+    pub async fn get_signed_in(&self, _url: &str, _query: &[(&str, &str)]) -> anyhow::Result<()> {
+        anyhow::bail!("signed-in playback statistics require secure session support")
     }
     pub async fn call_signed_in(&self, _endpoint: &str, _body: Value) -> anyhow::Result<Value> {
         anyhow::bail!("signed-in Aeri operations require Android credential storage")
@@ -118,3 +131,19 @@ fn first_config(html: &str, name: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 fn unix_secs() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
+
+/// Preserve original API error type for source-compatible callers.
+#[derive(Debug)]
+pub struct ApiError { pub status: u16, pub msg: String }
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "YouTube Music HTTP {}: {}", self.status, self.msg)
+    }
+}
+impl std::error::Error for ApiError {}
+pub fn session_refused(_e: &anyhow::Error) -> bool { false }
+pub fn logged_out(value: &Value) -> bool {
+    value["responseContext"]["serviceTrackingParams"].as_array().is_some_and(|groups| groups.iter().any(|g| {
+        g["params"].as_array().is_some_and(|params| params.iter().any(|p| p["key"] == "logged_in" && p["value"] == "0"))
+    }))
+}
