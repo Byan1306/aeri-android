@@ -25,7 +25,7 @@ impl Source for OutputSource {
     fn total_duration(&self) -> Option<Duration> { None }
 }
 enum Command {
-    Play(PathBuf, u64), Pause, Resume, Seek(Duration), Volume(f32), Stop,
+    Play(PathBuf, u64, Option<crate::remote_media::StagedMedia>), Pause, Resume, Seek(Duration), Volume(f32), Stop,
     Eq(bool, [f32; 10], bool), Status,
 }
 struct Request { command: Command, reply: mpsc::SyncSender<anyhow::Result<i64>> }
@@ -54,14 +54,16 @@ fn worker(rx: mpsc::Receiver<Request>, ready: mpsc::SyncSender<anyhow::Result<()
         Err(err) => { let _ = ready.send(Err(err)); return; }
     };
     let mut current: Option<Player> = None;
+    let mut staged: Option<crate::remote_media::StagedMedia> = None;
     let mut volume = 1.0;
     while let Ok(req) = rx.recv() {
         let result = (|| -> anyhow::Result<i64> {
             if failed.load(Ordering::Acquire) { anyhow::bail!("Android audio device failed; release and reopen output"); }
             match req.command {
-                Command::Play(path, duration) => {
+                Command::Play(path, duration, media) => {
                     let decoder = Decoder::open(&path, duration)?;
                     if let Some(p) = current.take() { p.stop(); }
+                    staged = media;
                     let p = Player::connect_new(&mixer);
                     p.pause();
                     p.set_volume(volume);
@@ -80,7 +82,7 @@ fn worker(rx: mpsc::Receiver<Request>, ready: mpsc::SyncSender<anyhow::Result<()
                     volume = v.clamp(0.0, 1.0);
                     if let Some(p) = &current { p.set_volume(volume); }
                 }
-                Command::Stop => if let Some(p) = current.take() { p.stop(); },
+                Command::Stop => { if let Some(p) = current.take() { p.stop(); } staged.take(); },
                 Command::Eq(on, gains, no_clip) => {
                     anyhow::ensure!(gains.iter().all(|v| v.is_finite()), "invalid EQ gains");
                     params.eq.set(on, &gains, no_clip);
@@ -110,7 +112,7 @@ fn send(command: Command) -> anyhow::Result<i64> {
     state.as_ref().unwrap().tx.send(Request { command, reply }).map_err(|_| anyhow::anyhow!("output closed"))?;
     result.recv()?
 }
-pub fn play_file(path: PathBuf, duration_ms: u64) -> anyhow::Result<()> { send(Command::Play(path, duration_ms)).map(drop) }
+pub fn play_file(path: PathBuf, duration_ms: u64) -> anyhow::Result<()> { send(Command::Play(path, duration_ms, None)).map(drop) }
 pub fn pause() -> anyhow::Result<()> { send(Command::Pause).map(drop) }
 pub fn resume() -> anyhow::Result<()> { send(Command::Resume).map(drop) }
 pub fn seek(at: Duration) -> anyhow::Result<()> { send(Command::Seek(at)).map(drop) }
@@ -125,4 +127,11 @@ pub fn release() {
             if let Some(Output { tx, thread }) = state.take() { drop(tx); let _ = thread.join(); }
         }
     }
+}
+
+/// Staging downloads are bounded and disk-backed; playback begins after the file is complete.
+pub fn play_https(url: &str, duration_ms: u64) -> anyhow::Result<()> {
+    let dir = crate::platform::data_dir()?.join("remote-media");
+    let media = crate::platform::runtime()?.block_on(crate::remote_media::stage(url, &dir))?;
+    send(Command::Play(media.path().to_owned(), duration_ms, Some(media))).map(drop)
 }

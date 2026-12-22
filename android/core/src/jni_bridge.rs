@@ -220,3 +220,27 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setMusicRestricted(
 ) {
     call(&mut env, (), |_| crate::catalog::restricted(enabled != 0));
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_musicDetail(mut env: JNIEnv, _: JClass, kind: JString, id: JString, signed_in: jboolean) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let kind = string(env, &kind)?;
+        let id = string(env, &id)?;
+        Ok(env.new_string(crate::catalog::detail(&kind, &id, signed_in != 0)?)?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_playlistMore(mut env: JNIEnv, _: JClass, token: JString, signed_in: jboolean) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let token = string(env, &token)?;
+        Ok(env.new_string(crate::catalog::playlist_more(&token, signed_in != 0)?)?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_playHttps(mut env: JNIEnv, _: JClass, url: JString, duration: jlong) {
+    call(&mut env, (), |env| {
+        anyhow::ensure!(APP.get().is_some(), "initialize first");
+        crate::output::play_https(&string(env, &url)?, duration.max(0) as u64)
+    })
+}

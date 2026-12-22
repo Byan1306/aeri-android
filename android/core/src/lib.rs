@@ -13,11 +13,18 @@
 #[path = "../../../src/audio/spectrum.rs"] pub mod spectrum;
 
 pub mod platform;
-pub mod theme;
+pub mod appearance;
+#[path = "theme.rs"] pub mod platform_theme;
+#[path = "../../../src/theme.rs"] pub mod theme;
+#[path = "../../../src/bidi.rs"] pub mod bidi;
+/// Android has not attached the desktop GPU glass renderer yet.
+pub mod shader { pub fn glass_ready() -> bool { false } }
 pub mod decode;
+pub mod remote_media;
 pub mod dsp;
 #[path = "../../../src/ytm.rs"] pub mod ytm;
 #[path = "ytm_transport.rs"] pub mod ytmapi;
+#[path = "../../../src/backend_types.rs"] pub mod backend_types;
 pub mod backend;
 pub mod innertube;
 pub mod link;

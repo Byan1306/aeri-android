@@ -1,5 +1,5 @@
 //! Android's JNI-facing search bridge. The search transport and parsing below are
-//! the original Aeri `src/ytmapi.rs` and `src/ytm.rs`, not a replacement catalog.
+//! Aeri's original `src/ytm.rs` and the Android transport adapter, not a replacement catalog.
 //! Metadata lookup is independent of playable media resolution.
 use std::sync::{Arc, OnceLock};
 
@@ -99,4 +99,46 @@ pub fn restricted(on: bool) -> anyhow::Result<()> {
 /// Sign-in state is explicit; anonymous results must not pretend to be an account's library.
 pub fn signed_in() -> anyhow::Result<bool> {
     Ok(api()?.account().is_some())
+}
+
+fn collection_json(c: crate::backend::Collection) -> serde_json::Value {
+    serde_json::json!({
+        "id": c.id, "isAlbum": c.is_album, "title": c.title, "subtitle": c.subtitle,
+        "artists": c.artists, "description": c.description, "thumbs": c.thumbs,
+        "tracks": c.tracks, "setIds": c.set_ids, "count": c.count, "owned": c.owned
+    })
+}
+
+/// Detail pages use the same album, artist and playlist parsers as PC.
+pub fn detail(kind: &str, id: &str, signed_in: bool) -> anyhow::Result<String> {
+    anyhow::ensure!(!id.trim().is_empty(), "missing browse ID");
+    let api = api()?.clone();
+    anyhow::ensure!(!signed_in || api.account().is_some(), "signed-in detail requires an authorized session");
+    let result = crate::platform::runtime()?.block_on(async {
+        let result = match kind {
+            "album" => collection_json(ytm::album(&api, id).await?),
+            "playlist" => {
+                let (c, continuation, limit) = ytm::playlist_start(&api, id, signed_in, Some(1000)).await?;
+                let mut value = collection_json(c);
+                value["continuation"] = serde_json::json!(continuation);
+                value["limit"] = serde_json::json!(limit);
+                value
+            }
+            "artist" => {
+                let a = ytm::artist(&api, id, signed_in).await?;
+                let releases: Vec<_> = a.releases.iter().map(|r| serde_json::json!({"title": r.title, "cards": r.cards})).collect();
+                serde_json::json!({"id": a.id, "name": a.name, "banner": a.banner, "description": a.description,
+                    "top": a.top, "topPlaylist": a.top_playlist, "releases": releases, "videos": a.videos, "playlists": a.playlists, "similar": a.similar})
+            }
+            _ => anyhow::bail!("unknown detail category"),
+        };
+        Ok::<_, anyhow::Error>(result)
+    })?;
+    Ok(result.to_string())
+}
+pub fn playlist_more(token: &str, signed_in: bool) -> anyhow::Result<String> {
+    anyhow::ensure!(!token.is_empty(), "missing continuation");
+    let api = api()?.clone();
+    let (tracks, set_ids, continuation) = crate::platform::runtime()?.block_on(ytm::playlist_more(&api, token, signed_in))?;
+    Ok(serde_json::json!({"tracks": tracks, "setIds": set_ids, "continuation": continuation}).to_string())
 }

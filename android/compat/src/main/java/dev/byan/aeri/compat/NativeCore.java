@@ -44,4 +44,9 @@ public final class NativeCore {
     public static native String searchLead(String query, boolean signedIn);
     public static native void setMusicLocale(String language, String country);
     public static native void setMusicRestricted(boolean enabled);
+    /** Album, artist and playlist detail parsed by the desktop source. */
+    public static native String musicDetail(String kind, String browseId, boolean signedIn);
+    public static native String playlistMore(String continuation, boolean signedIn);
+    /** Explicit HTTPS media source; disk staging completes before playback. Worker thread only. */
+    public static native void playHttps(String url, long durationMs);
 }

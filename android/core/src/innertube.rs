@@ -10,7 +10,7 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
             "osVersion":"10","androidSdkVersion":29,
             "hl":crate::locale::ENGLISH.hl,"gl":crate::locale::ENGLISH.gl
         }},
-        "playlistId":playlist_id,"contentCheckOk":true,"racyCheckOk":true
+        "playlistId":playlist_id
     });
     Ok(http.post("https://youtubei.googleapis.com/youtubei/v1/next?prettyPrint=false")
         .header("User-Agent",format!("com.google.android.apps.youtube.vr.pico/{VERSION} (Linux; U; Android 10; A8110 Build/QKQ1) gzip"))

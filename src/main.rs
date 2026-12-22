@@ -19,6 +19,7 @@ mod audio;
 mod awake;
 mod backdrop;
 mod backend;
+mod backend_types;
 mod bidi;
 mod audio_cache;
 mod cache;

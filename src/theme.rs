@@ -260,6 +260,9 @@ pub fn ensure_theme_file(path: &std::path::Path, accent: Color32) -> std::io::Re
 
 /// Open a text file to edit: Notepad on Windows (a .conf file has no program of its own
 /// there), the system's text editor elsewhere.
+#[cfg(aeri_mobile_core)]
+pub fn open_in_editor(path: &std::path::Path) { log::warn!("Android host must open theme file through SAF: {}", path.display()); }
+#[cfg(not(aeri_mobile_core))]
 pub fn open_in_editor(path: &std::path::Path) {
     #[cfg(windows)]
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
@@ -496,7 +499,7 @@ fn read_system_light() -> Option<bool> {
 }
 
 /// The Linux desktop's light or dark style, as `follow_system_scheme` last heard it.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 fn system_light() -> Option<bool> {
     match SCHEME.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Some(false),
@@ -506,12 +509,12 @@ fn system_light() -> Option<bool> {
 }
 
 /// 0: no answer (yet), 1: dark, 2: light.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 static SCHEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 const APPEARANCE: (&str, &str) = ("org.freedesktop.appearance", "color-scheme");
 
 /// Follow the desktop's light or dark style, from the settings portal's `color-scheme`
@@ -519,7 +522,7 @@ const APPEARANCE: (&str, &str) = ("org.freedesktop.appearance", "color-scheme");
 /// each change the moment the desktop makes it and `wake`s the UI to draw it (an idle
 /// window draws nothing otherwise). Waits a moment for the first answer, so the first
 /// frame already has the desktop's style.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 pub fn follow_system_scheme(wake: impl Fn() + Copy + Send + 'static) {
     use dbus::arg::{RefArg, Variant};
     use std::sync::atomic::Ordering;
@@ -579,7 +582,7 @@ pub fn follow_system_scheme(wake: impl Fn() + Copy + Send + 'static) {
 
 /// `SCHEME` for the portal's `color-scheme`: 0 no preference, 1 dark, 2 light. GNOME's
 /// light style is its "default", which elsewhere means no preference.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 fn scheme(color_scheme: Option<u64>, gnome: bool) -> u8 {
     match color_scheme {
         Some(1) => 1,
@@ -591,7 +594,7 @@ fn scheme(color_scheme: Option<u64>, gnome: bool) -> u8 {
 
 /// `org.freedesktop.appearance` `color-scheme`. Older portals have only `Read`, which
 /// wraps the value in a second variant.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 fn portal_color_scheme(portal: &dbus::blocking::Proxy<&dbus::blocking::Connection>) -> Option<u64> {
     use dbus::arg::{RefArg, Variant};
     let (v,): (Variant<Box<dyn RefArg>>,) = portal.method_call(SETTINGS, "ReadOne", APPEARANCE).or_else(|_| portal.method_call(SETTINGS, "Read", APPEARANCE)).ok()?;
@@ -599,21 +602,24 @@ fn portal_color_scheme(portal: &dbus::blocking::Proxy<&dbus::blocking::Connectio
 }
 
 /// The number in a variant, however many variants deep.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
 fn variant_number(a: &dyn dbus::arg::RefArg) -> Option<u64> {
     a.as_u64().or_else(|| a.as_iter()?.next().and_then(variant_number))
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
-fn system_light() -> Option<bool> {
-    None
-}
+#[cfg(all(not(aeri_mobile_core), not(any(windows, target_os = "linux"))))]
+fn system_light() -> Option<bool> { None }
+#[cfg(aeri_mobile_core)]
+fn system_light() -> Option<bool> { Some(crate::platform_theme::light()) }
 
 /// The Windows accent colour, in the shade Windows itself uses on the surface being drawn:
 /// `AccentPalette`'s second entry on dark, its fifth on light, or the base accent if
 /// there's no palette. Read again every couple of seconds, so a new colour picked in
 /// Windows' settings shows without a restart. `None` off Windows or when the setting
 /// can't be read.
+#[cfg(aeri_mobile_core)]
+pub fn system_accent() -> Option<Color32> { crate::platform_theme::system_accent() }
+#[cfg(not(aeri_mobile_core))]
 pub fn system_accent() -> Option<Color32> {
     use std::time::{Duration, Instant};
     type Shades = Option<[Color32; 2]>;
@@ -1370,6 +1376,8 @@ pub fn installed_fonts(done: impl FnOnce() + Send + 'static) -> Option<&'static 
 
 fn font_dirs() -> Vec<std::path::PathBuf> {
     let mut dirs = Vec::new();
+    #[cfg(target_os = "android")]
+    dirs.push("/system/fonts".into());
     #[cfg(windows)]
     {
         let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
@@ -1589,6 +1597,10 @@ const CANDIDATES: &[(&str, u32)] = &[
 
 #[cfg(all(unix, not(target_os = "macos")))]
 const CANDIDATES: &[(&str, u32)] = &[
+    #[cfg(target_os = "android")]
+    ("/system/fonts/Roboto-Regular.ttf", 0),
+    #[cfg(target_os = "android")]
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0),
@@ -1607,6 +1619,8 @@ const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
 const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
 #[cfg(all(unix, not(target_os = "macos")))]
 const COLOR_EMOJI: &[&str] = &[
+    #[cfg(target_os = "android")]
+    "/system/fonts/NotoColorEmoji.ttf",
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
     "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
@@ -2053,7 +2067,7 @@ mod tests {
         assert!(stretches(&ctx));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
     #[test]
     fn the_portals_color_scheme_reads_from_one_variant_or_two() {
         use dbus::arg::{RefArg, Variant};
@@ -2064,7 +2078,7 @@ mod tests {
         assert_eq!(variant_number(&Variant(Box::new("dark".to_owned()) as Box<dyn RefArg>)), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(aeri_mobile_core)))]
     #[test]
     fn gnomes_default_style_is_light_and_no_preference_elsewhere() {
         assert_eq!(scheme(Some(1), true), 1);
@@ -2135,3 +2149,6 @@ mod tests {
         assert_eq!(ctx.fonts(|f| f.font_image_size())[0], 4096);
     }
 }
+
+#[cfg(aeri_mobile_core)]
+pub fn preset_json(id: &str) -> Option<&'static str> { crate::platform_theme::preset_json(id) }

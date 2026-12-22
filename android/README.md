@@ -40,3 +40,11 @@ resolved or legally streamed.
 No builds, device tests, live request validations, or audio playback checks
 were performed for these commits. A host Android app, lifecycle, MediaSession,
 audio focus, SAF, original egui UI and secure account integration remain pending.
+
+## Follow-up integration (not yet verified)
+- Original desktop collection/artist backend structures moved to `src/backend_types.rs` and re-exported on both platforms.
+- Original album, artist and playlist details now exposed via JNI, including playlist continuation.
+- Original egui theme engine and bidirectional text helper linked directly; OS hooks adapted, no desktop shader declared active. Android renderer and full screen tree still pending.
+- GoogleAuthorization uses Google Play Services consent for the public YouTube Data API, requiring application registration. It does not grant a private InnerTube session or music streaming access.
+- Explicit direct HTTPS files can be staged on disk (128 MiB limit) and played by the original decoder/output. This is not progressive streaming or playback of search result IDs.
+- A dedicated branch workflow checks original parser tests, real anonymous searches and ARM64 build. The initial run failed before starting jobs; no test passed claim.
