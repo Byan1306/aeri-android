@@ -288,7 +288,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             try{
                 connection.room.collect{room->
-                    if(room.isHost)return@collect
+                    if(room.isHost || (room.you.isNotEmpty()&&room.you==room.host&&!room.connected) || (room.you.isEmpty()&&connection.creating))return@collect
                     if(!room.connected){p.pause();return@collect}
                     val tick=room.tick?:return@collect
                     val song=songs.find{it.videoId==tick.id&&DesktopCatalog.validId(it.videoId)}
@@ -344,6 +344,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     if(!room.allowQueue)return@collect
                     val song=songs.find{it.videoId==cmd.optJSONObject("track")?.optString("id")&&DesktopCatalog.validId(it.videoId)}
                     if(song==null){message="Jam request unavailable in your authorized library";return@collect}
+                    if(p.mediaItemCount>=200)return@collect
                     if(kind=="next")p.addMediaItem((p.currentMediaItemIndex+1).coerceIn(0,p.mediaItemCount),song.item())else p.addMediaItem(song.item())
                 }else if(room.control)when(kind){
                     "toggle"->if(p.isPlaying)p.pause()else p.play()
@@ -907,7 +908,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{
-                if(jamRoom.connected&&!jamRoom.isHost&&jamRoom.allowQueue&&DesktopCatalog.validId(s.videoId))TextButton(onClick={if(jam?.add(s)==true)message="Jam request sent";dialog=""}){Text("Add to Jam queue")}
+                if(jamRoom.connected&&!jamRoom.isHost&&jamRoom.allowQueue&&DesktopCatalog.validId(s.videoId)){
+                    TextButton(onClick={if(jam?.add(s)==true)message="Jam request sent";dialog=""}){Text("Add to Jam queue")}
+                    TextButton(onClick={if(jam?.add(s,true)==true)message="Jam request sent";dialog=""}){Text("Play next in Jam")}
+                }
                 if(Catalog.https(s.sourceUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.sourceUrl)))}.onFailure{message="Cannot open source"}}){Text("Track source")}
                 if(Catalog.https(s.licenseUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.licenseUrl)))}.onFailure{message="Cannot open license"}}){Text("Track license")}
                 TextButton(onClick={update(s.copy(favorite=!s.favorite));dialog=""}){Text(if(s.favorite)"Remove favorite" else "Add favorite")}

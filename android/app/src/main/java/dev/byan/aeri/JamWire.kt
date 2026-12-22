@@ -28,9 +28,21 @@ object JamWire {
     fun queue(value:JSONObject):List<DesktopTrack>{
         val array=value.getJSONArray("queue")
         require(array.length()<=200)
+        val entries=value.optJSONArray("entries")
+        if(entries!=null && entries.length()>0){
+            require(entries.length()==array.length())
+            val seen=hashSetOf<String>()
+            for(i in 0 until entries.length()){
+                if(entries.isNull(i))continue
+                val entry=entries.getJSONObject(i)
+                val key=entry.getString("id")
+                require(key.isNotBlank() && seen.add(key) && entry.getString("owner").isNotBlank())
+            }
+        }
         return List(array.length()){i->
             val t=array.getJSONObject(i)
             val id=t.getString("id");require(DesktopCatalog.validId(id))
+            if(!t.isNull("stands_for"))require(DesktopCatalog.validId(t.getString("stands_for")))
             val artists=t.optJSONArray("artists")
             val names=if(artists==null)"" else List(minOf(artists.length(),20)){artists.optJSONObject(it)?.optString("name").orEmpty()}.joinToString(", ")
             DesktopTrack(id,t.optString("title").take(256),names.take(256),t.optInt("duration",-1).takeIf{it in 0..86400})
@@ -52,5 +64,5 @@ data class JamTick(val id:String,val position:Long,val playing:Boolean,val recei
 data class JamRoom(val connected:Boolean=false,val you:String="",val host:String="",val members:List<String> = emptyList(),
                    val control:Boolean=false,val allowQueue:Boolean=false,val tracks:List<DesktopTrack> = emptyList(),
                    val tick:JamTick?=null,val status:String="Connecting…"){
-    val isHost:Boolean get()=you.isNotEmpty()&&you==host
+    val isHost:Boolean get()=connected&&you.isNotEmpty()&&you==host
 }
