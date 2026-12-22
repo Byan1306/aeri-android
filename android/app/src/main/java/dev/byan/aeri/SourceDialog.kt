@@ -38,7 +38,7 @@ internal fun SourceDialog(
             finally { loading = false }
         }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("Aeri PC source") },
+    AlertDialog(onDismissRequest = close, title = { Text("Authorized Aeri source") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Use a trusted HTTPS add-on that permits streaming. Only this source receives your search. Access stays in memory.")
@@ -52,7 +52,10 @@ internal fun SourceDialog(
                 if (status.isNotBlank()) Text(status)
                 results.forEach { hit ->
                     TextButton(enabled = !loading, onClick = { runRequest { play(client.prepare(hit), false) } }) {
-                        Text("▶ ${hit.title} · ${hit.artist}")
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            if (hit.artwork.isNotBlank()) Art(Song("source-art",hit.title,hit.artist,"aerisource://artwork",artwork=hit.artwork),Modifier.size(40.dp),MaterialTheme.colorScheme.primary)
+                            Text(listOf(hit.title, hit.artist, hit.album).filter { it.isNotBlank() }.joinToString(" · "))
+                        }
                     }
                     TextButton(enabled = !loading, onClick = { runRequest { play(client.prepare(hit), true) } }) {
                         Text("Add to queue")

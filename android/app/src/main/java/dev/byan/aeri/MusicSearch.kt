@@ -7,6 +7,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -19,7 +21,7 @@ internal object MusicSearch {
                     val audio: List<Song> = emptyList(), val videos: List<DesktopTrack> = emptyList(),
                     val next: String? = null)
     class ProviderBusy : IOException()
-    class HttpError(val status: Int) : IOException()
+    class HttpError(val status: Int, val retryAfter: String? = null) : IOException()
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
 
@@ -28,22 +30,16 @@ internal object MusicSearch {
         val request = Request.Builder().header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
         val url = if (key == null) {
-            "https://commons.wikimedia.org/w/api.php".toHttpUrl().newBuilder().apply {
-                addQueryParameter("action","query")
-                addQueryParameter("format","json")
-                addQueryParameter("formatversion","2")
-                addQueryParameter("generator","search")
-                addQueryParameter("gsrsearch","$query filetype:audio")
-                addQueryParameter("gsrnamespace","6")
-                addQueryParameter("gsrlimit","12")
-                addQueryParameter("prop","imageinfo")
-                addQueryParameter("iiprop","url|mime|extmetadata")
-                addQueryParameter("iiextmetadatafilter","LicenseShortName|Artist|Copyrighted")
-                if (cursor != null) {
-                    require(cursor.toInt() in 1..10000)
-                    addQueryParameter("gsroffset",cursor)
-                    addQueryParameter("continue","gsroffset||")
-                }
+            // CirrusSearch frequently returns an explicit overload error. Openverse
+            // provides discovery only: recheck every candidate with Commons itself.
+            "https://api.openverse.org/v1/audio/".toHttpUrl().newBuilder().apply {
+                addQueryParameter("q",query)
+                addQueryParameter("source","wikimedia_audio")
+                addQueryParameter("license","cc0,pdm")
+                addQueryParameter("page_size","12")
+                val page=cursor?.toIntOrNull() ?: 1
+                require(page in 1..20)
+                addQueryParameter("page",page.toString())
             }
         } else {
             require(key.matches(Regex("[A-Za-z0-9_-]{10,128}")))
@@ -72,7 +68,7 @@ internal object MusicSearch {
             override fun onResponse(call: Call, response: Response) {
                 val data = try {
                     response.use {
-                        if (!it.isSuccessful) throw HttpError(it.code)
+                        if (!it.isSuccessful) throw HttpError(it.code, it.header("Retry-After"))
                         val source = requireNotNull(it.body).source()
                         // Bound the decompressed response, including chunked transfers.
                         require(!source.request(2097153L))
@@ -110,19 +106,54 @@ internal object MusicSearch {
         return Page(query,false,audio=results,next=token("offset")?.takeIf { it.toIntOrNull() in 1..10000 })
     }
 
+    internal data class Discovery(val ids: List<String>, val next: String?)
+
+    internal fun discover(bytes: ByteArray, expectedPage: Int): Discovery {
+        val root = JSONObject(bytes.toString(Charsets.UTF_8))
+        require(root.getInt("page") == expectedPage)
+        val rows = root.getJSONArray("results")
+        require(rows.length() <= 12)
+        val ids = List(rows.length()) { i ->
+            val row = rows.getJSONObject(i)
+            // Never use an index's stale media URL directly. Only trust a Commons
+            // page ID, then resolve the live license and audio URL in the Rust core.
+            val link = row.optString("foreign_landing_url").toHttpUrlOrNull()
+            if (row.optString("source") != "wikimedia_audio" ||
+                row.optString("license") !in setOf("cc0", "pdm") ||
+                row.optString("filetype").lowercase(Locale.ROOT) !in setOf("mp3","ogg","oga","flac","wav") ||
+                link == null || !link.isHttps || link.host != "commons.wikimedia.org" ||
+                link.encodedPath != "/w/index.php" || link.port != 443 ||
+                link.username.isNotEmpty() || link.password.isNotEmpty()) null
+            else link.queryParameter("curid")?.takeIf { it.matches(Regex("[1-9][0-9]{0,11}")) }
+        }.filterNotNull().distinct()
+        val next = (expectedPage + 1).takeIf { it <= minOf(root.getInt("page_count"),20) }?.toString()
+        return Discovery(ids,next)
+    }
+
+    internal fun verifyRequest(ids: List<String>): Request {
+        require(ids.size in 1..12 && ids.all { it.matches(Regex("[1-9][0-9]{0,11}")) })
+        val url = "https://commons.wikimedia.org/w/api.php".toHttpUrl().newBuilder()
+            .addQueryParameter("action","query").addQueryParameter("format","json")
+            .addQueryParameter("formatversion","2").addQueryParameter("pageids",ids.joinToString("|"))
+            .addQueryParameter("prop","imageinfo").addQueryParameter("iiprop","url|mime|extmetadata")
+            .addQueryParameter("iiextmetadatafilter","LicenseShortName|Artist|Copyrighted").build()
+        return Request.Builder().url(url).header("Accept","application/json").header("User-Agent",USER_AGENT).build()
+    }
+
     suspend fun search(query: String, key: String?, cursor: String?): Page {
         val request = request(query,key,cursor,Locale.getDefault())
-        suspend fun load(): Page {
-            val bytes = fetch(request)
-            return withContext(Dispatchers.Default) {
-                val page = decode(query,key!=null,bytes)
-                page.copy(next=page.next?.takeUnless { it == cursor })
-            }
+        val bytes = retryMusicRequest { fetch(request) }
+        if (key != null) return withContext(Dispatchers.Default) {
+            val page = decode(query,true,bytes)
+            page.copy(next=page.next?.takeUnless { it == cursor })
         }
-        return try { load() } catch (_: ProviderBusy) {
-            // Retry only explicit Commons overloads, never key/quota or permission errors.
-            kotlinx.coroutines.delay(3000)
-            load()
+        val candidates = withContext(Dispatchers.Default) { discover(bytes,cursor?.toInt() ?: 1) }
+        if (candidates.ids.isEmpty()) return Page(query,false,next=candidates.next)
+        val verified = retryMusicRequest {
+            val metadata = fetch(verifyRequest(candidates.ids))
+            withContext(Dispatchers.Default) { decode(query,false,metadata) }
         }
+        val byId = verified.audio.associateBy { it.id }
+        return verified.copy(audio=candidates.ids.mapNotNull { byId["commons-$it"] },next=candidates.next)
     }
 }

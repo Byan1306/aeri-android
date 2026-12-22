@@ -30,11 +30,18 @@ fn process(kind: i32, input: &[u8]) -> Option<Vec<u8>> {
                 let s = &item["snippet"];
                 let Some(title) = s["title"]
                     .as_str()
-                    .filter(|t| !t.trim().is_empty() && t.len() <= 1024)
+                    .filter(|t| !t.trim().is_empty() && t.chars().count() <= 256)
                 else {
                     continue;
                 };
-                tracks.push(json!({"id":id,"title":title,"artist":s["channelTitle"].as_str().unwrap_or("")}));
+                let artwork = ["high", "medium", "default"].iter().find_map(|size| {
+                    let url = url::Url::parse(s["thumbnails"][*size]["url"].as_str()?).ok()?;
+                    (url.scheme() == "https" && url.host_str() == Some("i.ytimg.com")
+                        && url.username().is_empty() && url.password().is_none()
+                        && url.port().is_none()).then(|| url.to_string())
+                });
+                let channel: String = s["channelTitle"].as_str().unwrap_or("").chars().take(256).collect();
+                tracks.push(json!({"id":id,"title":title,"artist":channel,"artwork":artwork}));
             }
             json!({"tracks":tracks,"continuation":root["nextPageToken"].as_str()})
         }
@@ -70,12 +77,13 @@ pub extern "system" fn Java_dev_byan_aeri_NativeCore_nativePage(
 
 #[test]
 fn data_api_and_bad_input() {
-    let response = json!({"nextPageToken":"two","items":[{"id":{"videoId":"Abc123-_xyz"},"snippet":{"title":"Música 🎵"}},{"id":{"videoId":"bad"}}]});
+    let response = json!({"nextPageToken":"two","items":[{"id":{"videoId":"Abc123-_xyz"},"snippet":{"title":"Música 🎵","thumbnails":{"medium":{"url":"https://i.ytimg.com/vi/Abc123-_xyz/mqdefault.jpg"}}}},{"id":{"videoId":"bad"}}]});
     let out: Value =
         serde_json::from_slice(&process(2, &serde_json::to_vec(&response).unwrap()).unwrap())
             .unwrap();
     assert_eq!(out["tracks"].as_array().unwrap().len(), 1);
     assert_eq!(out["tracks"][0]["title"], "Música 🎵");
+    assert_eq!(out["tracks"][0]["artwork"], "https://i.ytimg.com/vi/Abc123-_xyz/mqdefault.jpg");
     assert_eq!(out["continuation"], "two");
     assert!(process(2, b"{}").is_none());
     assert!(process(1, b"invalid").is_none());

@@ -20,7 +20,10 @@ internal class AeriSource(
     private val fetch: suspend (String) -> JSONObject = SourceHttp::json,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 }
 ) {
-    class Hit(val title: String, val artist: String, internal val row: JSONObject)
+    class Hit(val title: String, val artist: String, internal val row: JSONObject) {
+        val album: String get() = row.optString("album")
+        val artwork: String get() = row.optString("artwork").takeIf { SourceHttp.allowed(it) }.orEmpty()
+    }
 
     suspend fun search(base: String, title: String, artist: String = "", duration: Int? = null): List<Hit> =
         withContext(Dispatchers.IO) {
@@ -51,7 +54,7 @@ internal class AeriSource(
     inner class Ticket(private val hit: Hit, private var media: JSONObject) {
         private val dash = media.getBoolean("dash")
         private val id = "source-" + UUID.randomUUID()
-        val song = Song(id, hit.title, hit.artist, "aerisource://track/" + id + if (dash) ".mpd" else "")
+        val song = Song(id, hit.title, hit.artist, "aerisource://track/" + id + if (dash) ".mpd" else "", album = hit.album, artwork = hit.artwork)
         private fun stale() = media.optLong("expires", Long.MAX_VALUE) <= clock() + 5
 
         @Synchronized
@@ -103,6 +106,6 @@ internal object SourceHttp {
     suspend fun json(url: String): JSONObject {
         val request = Request.Builder().url(url).header("Accept", "application/json")
             .header("User-Agent", MusicSearch.USER_AGENT).build()
-        return JSONObject(MusicSearch.fetch(request, metadata).toString(Charsets.UTF_8))
+        return JSONObject(retryMusicRequest { MusicSearch.fetch(request, metadata) }.toString(Charsets.UTF_8))
     }
 }

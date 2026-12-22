@@ -16,16 +16,30 @@ import java.io.IOException
 internal object SourcePlayback {
     private const val LIMIT = 50
     @Volatile private var tickets = emptyMap<String, AeriSource.Ticket>()
+    @Volatile private var recordings = emptyMap<String, Song>()
 
     @Synchronized fun enqueue(ticket: AeriSource.Ticket, keep: Set<String> = emptySet()): Boolean {
         val retained = tickets.filterKeys { it in keep }
-        if (retained.size >= LIMIT) return false
+        val retainedRecordings = recordings.filterKeys { it in keep }
+        if (retained.size + retainedRecordings.size >= LIMIT) return false
         tickets = retained + (ticket.song.id to ticket)
+        recordings = retainedRecordings
         return true
     }
-    @Synchronized fun clear() { tickets = emptyMap() }
+    /** A real, license-filtered search result is a session-only queue, not a library import. */
+    @Synchronized fun setRecordings(songs: List<Song>): Boolean {
+        if (songs.isEmpty() || songs.size > LIMIT || songs.any {
+            !it.id.startsWith("commons-") || !VideoLink.direct(it.uri) ||
+                it.licenseUrl !in setOf("https://creativecommons.org/publicdomain/zero/1.0/",
+                    "https://creativecommons.org/publicdomain/mark/1.0/")
+        }) return false
+        tickets = emptyMap()
+        recordings = songs.associateBy { it.id }
+        return true
+    }
+    @Synchronized fun clear() { tickets = emptyMap(); recordings = emptyMap() }
     fun ticket(id: String) = tickets[id]
-    fun song(id: String?) = id?.let { tickets[it]?.song }
+    fun song(id: String?) = id?.let { tickets[it]?.song ?: recordings[it] }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
