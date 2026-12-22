@@ -35,4 +35,13 @@ public final class NativeCore {
     public static void releaseOutput() { playbackCommand(5, 0); }
     public static native void setPlaybackVolume(float volume);
     public static native void setPlaybackEq(boolean enabled, float[] gains, boolean noClip);
+    /** Original Aeri catalogue: songs, videos, albums, artists, playlists, community, podcasts, episodes.
+     *  Metadata only: does not authorize or start playback. Call off the main thread. */
+    public static native String searchMusic(String query, String category, boolean signedIn);
+    /** Continuation token from searchMusic or a prior searchMore response. */
+    public static native String searchMore(String continuation, boolean signedIn);
+    /** Original Aeri unfiltered top result, spelling, artists, albums, playlists. */
+    public static native String searchLead(String query, boolean signedIn);
+    public static native void setMusicLocale(String language, String country);
+    public static native void setMusicRestricted(boolean enabled);
 }

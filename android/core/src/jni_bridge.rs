@@ -177,3 +177,46 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setPlaybackEq(mut en
         crate::output::eq(enabled != 0, values, no_clip != 0)
     });
 }
+
+// Original Aeri search and result structures; no audio playback is implied.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_searchMusic(
+    mut env: JNIEnv, _: JClass, query: JString, kind: JString, signed_in: jboolean
+) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let query = string(env, &query)?;
+        let kind = string(env, &kind)?;
+        let result = crate::catalog::search(&query, &kind, signed_in != 0)?;
+        Ok(env.new_string(result)?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_searchMore(
+    mut env: JNIEnv, _: JClass, token: JString, signed_in: jboolean
+) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let token = string(env, &token)?;
+        Ok(env.new_string(crate::catalog::more(&token, signed_in != 0)?)?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_searchLead(
+    mut env: JNIEnv, _: JClass, query: JString, signed_in: jboolean
+) -> jstring {
+    call(&mut env, std::ptr::null_mut(), |env| {
+        let query = string(env, &query)?;
+        Ok(env.new_string(crate::catalog::lead(&query, signed_in != 0)?)?.into_raw())
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setMusicLocale(
+    mut env: JNIEnv, _: JClass, language: JString, country: JString
+) {
+    call(&mut env, (), |env| crate::catalog::locale(&string(env, &language)?, &string(env, &country)?));
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setMusicRestricted(
+    mut env: JNIEnv, _: JClass, enabled: jboolean
+) {
+    call(&mut env, (), |_| crate::catalog::restricted(enabled != 0));
+}

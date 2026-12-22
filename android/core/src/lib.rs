@@ -16,6 +16,14 @@ pub mod platform;
 pub mod theme;
 pub mod decode;
 pub mod dsp;
+#[path = "../../../src/ytm.rs"] pub mod ytm;
+#[path = "ytm_transport.rs"] pub mod ytmapi;
+pub mod backend;
+pub mod innertube;
+pub mod link;
+pub mod webmusic;
+pub mod proxy;
+pub mod catalog;
 #[cfg(target_os = "android")] mod jni_bridge;
 
 #[cfg(target_os = "android")] pub mod output;
