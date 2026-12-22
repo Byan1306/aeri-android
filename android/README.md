@@ -11,7 +11,7 @@ The app is intentionally provider-agnostic for the first implementation: import 
 
 Not a production build. A release requires device and accessibility testing, media source authorization, security review, upstream license review, and end-to-end feature parity verification.
 
-Experimental PC control is available via the separately started [TLS bridge](companion/README.md). It uses the original desktop's remote commands, pairs with a certificate fingerprint and a per-process random token, and does not stream audio or transfer the music library.
+Experimental PC control is available via the separately started [TLS bridge](companion/README.md). It uses the original desktop's remote commands, pairs with a certificate fingerprint and a per-process random token, and does not stream audio. The portable-library protocol below transfers metadata separately.
 
 ## Authorized catalog and offline audio
 
@@ -40,3 +40,6 @@ Catalog tracks may alternatively supply `lyricsUrl` pointing to a permitted HTTP
 The Search tab also supports the official Jamendo v3 read-only tracks API. Create an application at https://developer.jamendo.com/ and enter your client ID in the app (not in this public repository). It is held in memory. Search results use the stream URL, artist and track attribution, images, available lyrics and the track's license link. Downloads use the separate download URL **only** if the API explicitly allows them. Respect Jamendo's API terms and each track's license. This is an alternative catalog; it does not include the YouTube Music catalog or sync a YouTube account. Provider responses are tested with fixtures; live search needs a valid client ID. The app does not use the documentation's test-only ID for production.
 
 API references: https://developer.jamendo.com/v3.0/tracks and https://developer.jamendo.com/v3.0/authentication.
+
+## Publisher signing (not a published release)
+Android release signing is configured when all four environment variables are provided on the publisher's private build machine: `AERI_KEYSTORE` (absolute keystore path), `AERI_STORE_PASSWORD`, `AERI_KEY_ALIAS`, and `AERI_KEY_PASSWORD`. Do not commit the keystore or secrets; keep a secure backup. Create the keystore in Android Studio on your own machine. With those variables set privately, run `gradle :app:assembleRelease :app:bundleRelease` and verify the result with Android SDK `apksigner verify --verbose`. Builds without those variables remain unsigned release builds; debug APKs are signed by the standard development key only. See https://developer.android.com/build/building-cmdline for signing instructions. Do not publish this development branch as a final release.
