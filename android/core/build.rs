@@ -27,6 +27,7 @@ fn main() {
     let transfer = read("transfer/mod.rs");
     let link = read("link.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    desktop_assets(&out);
     fs::write(
         out.join("expires.rs"),
         section(
@@ -73,6 +74,112 @@ fn main() {
     fs::write(
         out.join("link_seconds.rs"),
         section(&link, "fn seconds(t:", "fn song(id:"),
+    )
+    .unwrap();
+}
+
+fn desktop_assets(out: &std::path::Path) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (dir, ext, dest, function) in [
+        ("presets", "json", "theme_presets.rs", "include_str"),
+        ("covers", "jpg", "theme_covers.rs", "include_bytes"),
+    ] {
+        let path = root.join("assets/themes").join(dir);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let mut entries: Vec<_> = fs::read_dir(path)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|v| v == ext))
+            .collect();
+        entries.sort();
+        let mut table = String::from("&[\n");
+        for p in entries {
+            let id = p.file_stem().unwrap().to_str().unwrap();
+            table += &format!("({id:?}, {function}!({p:?})),\n");
+        }
+        table += "]";
+        fs::write(out.join(dest), table).unwrap();
+    }
+    let theme = read("theme.rs");
+    fs::write(
+        out.join("colors.rs"),
+        section(&theme, "const BG: Color32", "/// Light or dark,"),
+    )
+    .unwrap();
+    fs::write(out.join("faces.rs"), [
+        section(&theme, "pub mod icon {", "/// Inter (SIL"),
+        section(&theme, "fn lyric_key(", "// ------------------------------------------------------------------ font setting"),
+    ].concat()).unwrap();
+    let lang = read("i18n.rs");
+    fs::write(
+        out.join("choose.rs"),
+        [
+            section(&lang, "pub struct Language {", "/// Dev hook:"),
+            section(&lang, "fn choose(picked:", "/// A language's own name"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+
+    // Only single-line labels without Fluent arguments are in the interim shell.
+    // Avoid embedding a full multi-megabyte catalog once per ABI for this subset.
+    let dir = root.join("locales");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut labels = std::collections::BTreeMap::new();
+    for folder in fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|f| f.path().is_dir())
+    {
+        let locale = folder.file_name().into_string().unwrap();
+        let mut entries = std::collections::BTreeMap::new();
+        for file in ["settings", "navigation", "interface", "window", "app"] {
+            let path = folder.path().join(format!("{file}.ftl"));
+            let Ok(data) = fs::read_to_string(path) else {
+                continue;
+            };
+            for line in data.lines() {
+                let Some((key, value)) = line.split_once(" = ") else {
+                    continue;
+                };
+                if value.contains(['{', '}']) || value.trim().is_empty() {
+                    continue;
+                }
+                if key.starts_with("settings-eq-")
+                    || matches!(
+                        key,
+                        "language-name"
+                            | "settings-home"
+                            | "settings-title"
+                            | "settings-search"
+                            | "nav-library"
+                            | "settings-themes"
+                            | "settings-equalizer"
+                            | "ui-off"
+                            | "ui-close"
+                            | "ui-now-playing"
+                            | "ui-recently-played"
+                            | "nav-songs"
+                            | "ui-up-next"
+                            | "settings-lyrics"
+                            | "nav-playlists"
+                            | "nav-history"
+                            | "nav-liked-songs"
+                            | "ui-next"
+                            | "ui-previous"
+                            | "ui-play"
+                            | "ui-pause"
+                    )
+                {
+                    entries.insert(key.to_owned(), value.trim().to_owned());
+                }
+            }
+        }
+        labels.insert(locale, entries);
+    }
+    fs::write(
+        out.join("labels.json"),
+        serde_json::to_vec(&labels).unwrap(),
     )
     .unwrap();
 }

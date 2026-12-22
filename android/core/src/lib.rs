@@ -11,6 +11,9 @@ mod sources;
 pub mod eq;
 mod dsp;
 pub mod preview;
+#[path = "../../../src/preset.rs"]
+pub mod preset;
+pub mod theme;
 
 use std::ffi::c_void;
 
