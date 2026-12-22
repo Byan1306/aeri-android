@@ -7,6 +7,9 @@ pub mod music_audio;
 mod mobile;
 mod playback;
 mod sources;
+#[path = "../../../src/audio/eq.rs"]
+pub mod eq;
+mod dsp;
 
 use std::ffi::c_void;
 
