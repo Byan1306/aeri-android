@@ -92,6 +92,12 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var url by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var desktop by remember { mutableStateOf<DesktopClient?>(null) }
+    var desktopState by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var desktopError by remember { mutableStateOf("") }
+    var desktopAddress by remember { mutableStateOf("") }
+    var desktopFingerprint by remember { mutableStateOf("") }
+    var desktopToken by remember { mutableStateOf("") }
     val scope=rememberCoroutineScope()
     val prefs=remember { context.getSharedPreferences("appearance",0) }
     var palette by remember { mutableIntStateOf(prefs.getInt("palette",0)) }
@@ -157,6 +163,19 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             if(content!=null)songs.find{it.id==target}?.let{update(it.copy(lyrics=content))} else message="Could not open lyrics"
         }}
     }
+    LaunchedEffect(desktop){
+        val client=desktop
+        desktopState=null
+        if(client!=null)while(true){
+            try{desktopState=withContext(Dispatchers.IO){client.state()};desktopError=""}
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){desktopError=e.message?:"Desktop disconnected";desktopState=null}
+            delay(2000)
+        }
+    }
+    fun desktopCommand(cmd:String){val client=desktop?:return;scope.launch{
+        try{withContext(Dispatchers.IO){client.command(cmd)}}catch(e:Exception){message=e.message?:"Desktop command failed"}
+    }}
     val snackbar=remember{SnackbarHostState()}
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     BackHandler(full||listId!=null){if(full)full=false else listId=null}
@@ -268,13 +287,34 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             item{Section("Appearance");Text("Accent color",color=Soft);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){accents.forEachIndexed{i,c->Surface(color=c,shape=RoundedCornerShape(22.dp),modifier=Modifier.size(54.dp).clickable{palette=i;prefs.edit().putInt("palette",i).apply()}){Box(contentAlignment=Alignment.Center){if(palette==i)Icon(Icons.Filled.Check,null,tint=Night)}}}}}
                             item{Section("Listening statistics");Text("${songs.sumOf{it.plays}} plays  •  ${songs.size} tracks",color=Soft)}
                             items(songs.filter{it.plays>0}.sortedByDescending{it.plays}.take(10)){s->Row{Text(s.title,Modifier.weight(1f),maxLines=1);Text("${s.plays} plays",color=Soft)}}
-                            item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("This build uses imported files and authorized audio URLs. Desktop pairing and online catalog are not available yet.",color=Soft)}
+                            item{
+                                Section("Desktop connection")
+                                if(desktop==null){Text("Control your paired PC over its local TLS bridge.",color=Soft);Button(onClick={dialog="pair"}){Text("Pair desktop")}}
+                                else{
+                                    Text(desktopState?.optString("title")?.ifBlank{"Nothing playing"}?:desktopError.ifBlank{"Connecting…"},fontWeight=FontWeight.Bold)
+                                    Text(desktopState?.optString("artist")?:"",color=Soft)
+                                    if(desktopState!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                        IconButton(onClick={desktopCommand("prev")}){Icon(Icons.Filled.SkipPrevious,"Desktop previous")}
+                                        IconButton(onClick={desktopCommand("toggle")}){Icon(if(desktopState?.optBoolean("playing")==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Desktop play or pause")}
+                                        IconButton(onClick={desktopCommand("next")}){Icon(Icons.Filled.SkipNext,"Desktop next")}
+                                    }
+                                    TextButton(onClick={desktop=null;desktopToken="";desktopState=null}){Text("Disconnect")}
+                                }
+                            }
+                            item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("Imported files and authorized audio URLs. Desktop control is experimental; catalog and cross-device media handoff are not available yet.",color=Soft)}
                         }
                     }
                 }
             }
         }
         when(dialog){
+            "pair"->AlertDialog(onDismissRequest={desktopToken="";dialog=""},title={Text("Pair desktop bridge")},text={Column{
+                Text("Enter the values shown on your PC. They are not saved.")
+                OutlinedTextField(desktopAddress,{desktopAddress=it},label={Text("HTTPS address")},singleLine=true)
+                OutlinedTextField(desktopFingerprint,{desktopFingerprint=it},label={Text("Certificate fingerprint")},singleLine=true)
+                OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
+            }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog=""}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
+
             "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{

@@ -31,3 +31,16 @@ jobs:
           name: android-development-unreleased
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+  desktop-bridge-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: android/companion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
