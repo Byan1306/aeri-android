@@ -29,6 +29,7 @@ jobs:
         run: |
           cargo test --manifest-path android/core/Cargo.toml --locked
           cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
+          bash android/scripts/smoke-music.sh
       - name: Compile Android native targets
         run: |
           set -euo pipefail

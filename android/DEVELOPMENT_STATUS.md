@@ -23,6 +23,14 @@ The priority is standalone in-app playback with the portable desktop logic. Keep
 - 🟡 Playback timers sleep on pause and UI polling stops when inactive. The artwork cache remains in place. Battery, RAM and playback latency still need measurements on real hardware.
 - 🔴 Direct standalone YouTube Music audio in Media3 and account library sync lack an authorized integration. No desktop extractor or Node.js binary is bundled. Production signing and physical acceptance are outstanding. The push workflow never uses the publisher key.
 
+## Current original-search integration (feature/functional-music)
+
+The older search and acceptance notes below describe historical revisions, not the current branch.
+The original Rust catalog parser and model now compile into the Android core; see [the original search port notes](ORIGINAL_SEARCH_PORT.md).
+The smoke-music script is now an **offline original-response JNI contract test**, not a Commons search.
+Do not use the historical alternate-catalog steps to validate YouTube Music.
+Live catalog and audio access require provider authorization and remain unverified.
+
 ## Changes in order
 
 | Commits | Evidence or follow-up |

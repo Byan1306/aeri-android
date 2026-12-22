@@ -165,6 +165,35 @@ mod tests {
     }
 
     #[test]
+    fn every_original_music_category_and_top_result_are_preserved() {
+        let categories = ["songs", "videos", "albums", "artists", "playlists", "community", "podcasts", "episodes"];
+        let params: std::collections::HashSet<_> = categories.iter().map(|category| {
+            process(&json!({"op":"plan","category":category,"query":"Pink Floyd"})).unwrap()["params"]
+                .as_str().unwrap().to_owned()
+        }).collect();
+        assert_eq!(params.len(), categories.len());
+        let top = process(&json!({"op":"plan","category":"top","query":"Pink Floyd"})).unwrap();
+        assert_eq!(top, json!({"query":"Pink Floyd"}));
+
+        // Original top-card wire shape, as in src/ytm.rs's lead-parser test.
+        let response = json!({"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"selected":true,
+            "content":{"sectionListRenderer":{"contents":[{
+                "musicCardShelfRenderer":{
+                    "title":{"runs":[{"text":"Money","navigationEndpoint":{"watchEndpoint":{"videoId":"Abc123-_xyz"}}}]},
+                    "subtitle":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Pink Floyd","navigationEndpoint":{
+                        "browseEndpoint":{"browseId":"UCfloyd","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}
+                    }},{"text":" • "},{"text":"6:23"}]}
+                }
+            }]}}
+        }}]}}});
+        let result = process(&json!({"op":"parse","category":"top","response":response})).unwrap();
+        assert_eq!(result["top"]["target"]["Song"]["id"], "Abc123-_xyz");
+        assert_eq!(result["top"]["target"]["Song"]["artists"][0]["id"], "UCfloyd");
+        assert_eq!(result["top"]["target"]["Song"]["duration"], 383);
+        assert!(result["tracks"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
     fn original_artist_card_keeps_target() {
         let row = json!({"musicResponsiveListItemRenderer":{
             "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist name"}]}}}],
