@@ -46,3 +46,22 @@ impl Seek for MemorySource {
         self.cursor.stream_position()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_source_supports_real_read_and_seek() {
+        let mut source = MemorySource::new(b"0123456789".to_vec());
+        let mut first = [0u8; 4];
+        assert_eq!(source.read(&mut first).unwrap(), 4);
+        assert_eq!(&first, b"0123");
+        assert_eq!(source.seek(SeekFrom::Start(7)).unwrap(), 7);
+        let mut tail = [0u8; 3];
+        assert_eq!(source.read(&mut tail).unwrap(), 3);
+        assert_eq!(&tail, b"789");
+        assert_eq!(source.seek(SeekFrom::End(-2)).unwrap(), 8);
+        assert_eq!(source.position(), 8);
+    }
+}

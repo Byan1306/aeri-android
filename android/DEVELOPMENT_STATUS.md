@@ -73,7 +73,7 @@ None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp
 
 ### Tests run
 
-- `cargo test --manifest-path android/core/Cargo.toml --locked`: passed, 65 Rust tests including 63 existing plus two native ring/output tests.
+- `cargo test --manifest-path android/core/Cargo.toml --locked`: passed, 66 Rust tests including memory-source seek and native ring/output tests.
 - `cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings`: passed.
 - `git diff --check`: passed.
 - Android Gradle build/lint was not runnable locally because Gradle and `ANDROID_HOME` were unavailable in this session.
@@ -81,7 +81,8 @@ None. Existing Rodio 0.23.0, Symphonia 0.5.5, CPAL 0.18.2, JNI 0.21.1 and OkHttp
 
 ### Commits
 
-Pending for the uncommitted native engine and retry changes.
+- `7fe4e91` — bounded transient source-resolution retries.
+- `de2fcbb` — native engine controls, fixed ring/output modules and JNI exports.
 
 Only `Byan1306/aeri-android:android-port`. Start from the remote branch tip, including documentation commits. No changes to main or to upstream. [Playback comparison and architecture](PLAYBACK_PARITY.md) · [Build and user guide](README.md).
 
