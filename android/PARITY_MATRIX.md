@@ -22,7 +22,7 @@ Reference [Aeri PC 2a2c345](https://github.com/grapedjuice/ytm-rs/tree/2a2c3451e
 | DASH | Partial | AAC segments tested with fixtures. Need live authorized manifest. |
 | HLS | Partial | Media3 dependency for regular URLs. Need a live playlist test. |
 | Lossless | Partial | FLAC decoder enabled. Verify actual output format and resampling. |
-| Opus and premium quality | Blocked | No YouTube entitlement integration. Test local Opus separately. |
+| Opus and premium quality | Blocked | Desktop Opus decoded a local transcode on the host. Premium delivery requires provider authorization. |
 | Multi-source upgrade | Open | No playback-generation-aware handoff between suppliers. |
 | Persistent audio cache | Open | Buffering and licensed downloads only. Need a provider-specific retention policy. |
 | Rodio / Symphonia | Probe | Decode bounded clips into stereo at 48 kHz. Validate full streams, trim and seek. |
@@ -39,7 +39,7 @@ Reference [Aeri PC 2a2c345](https://github.com/grapedjuice/ytm-rs/tree/2a2c3451e
 | Library queue | Partial | Move, remove, add and restore. Check stale file grants and duplicate IDs. |
 | Add-on queue | Partial | Up to 50 temporary tickets. Only opaque IDs reach MediaSession. Mixed queues stay out of preferences. |
 | Preload | Partial | Five-second Media3 target. Measure actual bytes and metered-network cost. |
-| Automatic advance | Partial | Check transition reason and second item completion. |
+| Automatic advance | Partial | API 35 checked automatic transition and completion for two IDs of one recording. Check distinct long tracks on hardware. |
 | Gapless | Open | Need waveform capture of contiguous tracks with known encoder padding. |
 | Crossfade | Open | Original EQ glide exists. Two-source overlap, fade style and silence detection are missing. |
 | Shuffle and repeat | Partial | Media3 state, including saved library queues. Test restore. |

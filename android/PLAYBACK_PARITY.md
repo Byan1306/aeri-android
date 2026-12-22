@@ -6,7 +6,7 @@ Based on [grapedjuice/ytm-rs at 2a2c345](https://github.com/grapedjuice/ytm-rs/t
 
 On PC, [backend.rs](../src/backend.rs) coordinates the selection. `start_playback` keeps a generation for the requested track, decides which recording to use and cancels stale work. `find_stream` considers a download, a user's source, the disk cache and remote resolution. `resolve` and `resolve_from` select among provider clients. A delayed higher-quality source can replace the initial stream. [lookups.rs](../src/lookups.rs) shares work between prefetch and playback. The decoder can seek into a shared download and stage the next recording.
 
-Android keeps the existing MediaSessionService and ExoPlayer. There is one native audio player for local music, the library, open recordings and authorized add-ons. The application has no automatic WebView fallback. The separate native preview runs only in instrumentation. The PC bridge is optional.
+Android keeps the existing MediaSessionService and ExoPlayer. One Media3 player handles local music, the library, eligible recordings and authorized add-ons. The application has no automatic WebView fallback. The separate native preview runs only in instrumentation. The PC bridge is optional.
 
 | PC component | Reused or adapted on Android | Limits |
 | --- | --- | --- |
@@ -41,6 +41,30 @@ Android keeps the existing MediaSessionService and ExoPlayer. There is one nativ
 | RQuickJS 0.14 | Native compilation would require a per-ABI QuickJS C build, runtime limits and lifecycle ownership. The current PC worker is tied to provider scripts and is excluded. |
 | Tokio 1.53 | Network and timer tasks could share a scoped runtime, provided native cancellation follows MediaSession. The current adapter uses coroutines, OkHttp and Media3 loader threads. No second async runtime is started. |
 | Desktop cache | No persistence of signed media URLs. Range requests and endpoint renewal are separate from local licensed downloads. The PC shared download and quality-switch coordinator is still open. |
+
+## Decoder measurements for 7de47fd
+
+The [native preview](core/src/preview.rs) reuses desktop [Opus](../src/opus.rs), [MP4 edit-list trimming](../src/stream.rs) and [box parsing](../src/video.rs). Single-stream Vorbis uses the final granule position. The Linux release example decoded an actual [public-domain excerpt](https://commons.wikimedia.org/wiki/Special:Redirect/page/160946030) and six local conversions. All peaks were nonzero. Counts are stereo frames at 48 kHz.
+
+| Input | Rust | FFmpeg raw PCM |
+| --- | ---: | ---: |
+| Original Vorbis, 48 kHz | 288047 | 288047 |
+| Opus, 48 kHz | 288047 | 288047 |
+| FLAC, 48 kHz | 288047 | 288047 |
+| AAC in M4A, 48 kHz | 288048 | 288768 |
+| ALAC in M4A, 44.1 kHz | 288048 | 288048 |
+| MP3, 44.1 kHz | 288048 | 288048 |
+| PCM16 mono WAV, 44.1 kHz | 288048 | 288048 |
+
+The AAC file reports 288048 ticks at 1/48000 s. The Rust result agrees with its presentation duration, one frame longer than the original. FFmpeg emitted 720 additional frames for this conversion. Recheck other encoders and capture a real track boundary before claiming gapless playback. Duration alone cannot establish waveform accuracy.
+
+Set CLIP to a permitted short file and run from the checkout root. Divide FFmpeg's byte count by four for stereo frames.
+
+```sh
+cargo run --locked --release --manifest-path android/core/Cargo.toml --example check_recording -- "$CLIP"
+ffprobe -v error -show_entries stream=codec_name,channels,sample_rate,duration_ts,time_base "$CLIP"
+ffmpeg -v error -i "$CLIP" -ar 48000 -ac 2 -f s16le - | wc -c
+```
 
 ## Why the PC executables stay outside the APK
 

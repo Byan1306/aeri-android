@@ -4,9 +4,9 @@ This is a test procedure. No physical-device result has been recorded. Use owned
 
 ## Installation
 
-1. Choose one APK from [the latest test report](DEVELOPMENT_STATUS.md). Verify its SHA-256 after unzipping. On Windows use `Get-FileHash .\aeri-optimized-preview.apk -Algorithm SHA256`. APK and ZIP hashes differ.
+1. For ARM64 use aeri-arm64-preview.apk. Download one APK from [the latest test report](DEVELOPMENT_STATUS.md). Verify its SHA-256 after unzipping. On Windows use `Get-FileHash .\aeri-arm64-preview.apk -Algorithm SHA256`. APK and ZIP hashes differ.
 2. Export a portable backup in Aeri before changing signing identities. Keep the original media. The backup cannot recreate Android file grants, offline downloads or private credentials.
-3. On the A35 open the APK from My Files. Grant the installer permission for this installation only if required. Alternatively use `adb -s SERIAL install -r aeri-optimized-preview.apk` from a trusted workstation. If an installed build has a different signer, preserve its data and use a separate test device. Do not automate an uninstall.
+3. On the A35 open the APK from My Files. Grant the installer permission for this installation only if required. Alternatively use `adb -s SERIAL install -r aeri-arm64-preview.apk` from a trusted workstation. If an installed build has a different signer, preserve its data and use a separate test device. Do not automate an uninstall.
 4. Start with the computer and any bridge switched off. Use Home → Import music and select two playable files. Try a direct licensed HTTPS stream separately.
 
 ## Pass criteria

@@ -1,29 +1,52 @@
 # Aeri Android development handoff
 
-Only `Byan1306/aeri-android:android-port`. Start from the remote branch tip, including documentation commits. No changes to main or to upstream. [Playback comparison and architecture](PLAYBACK_PARITY.md) · [Build and user guide](README.md).
+All changes are confined to `Byan1306/aeri-android:android-port`. The desktop [reference 2a2c345](https://github.com/grapedjuice/ytm-rs/tree/2a2c3451edd3a24f8174ca4f01e1eb3cb8d5e2aa) and main are read-only. Start at the latest branch tip, including documentation commits.
 
-## Latest tested code · d4b04cd
+[Build and playback](README.md) · [Audio architecture](PLAYBACK_PARITY.md) · [114 feature areas](PARITY_MATRIX.md) · [134 settings](SETTINGS_MATRIX.md) · [Samsung Galaxy A35 acceptance](A35_ACCEPTANCE.md)
 
-🟢 [Actions 50985773586](https://github.com/Byan1306/aeri-android/actions/runs/50985773586) completed all seven jobs successfully on 2026-12-22 UTC. The branch tip includes documentation-only commits after [this build](https://github.com/Byan1306/aeri-android/commit/d4b04cd6967c1d79b8199735e6d4a522118b0038).
+## Tested code · 7de47fd · 2026-12-22
 
-- [Development APK in ZIP](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/artifacts/17516552849) · app-debug.apk · 24,720,150 bytes · debug signature v2 verified in CI. SHA-256 after downloading matched CI, `f85f715e2df8ad639277293a3b20ff8bbf59448d297bf140bece77214edd1253`. Verified JNI export in arm64-v8a, armeabi-v7a, x86 and x86_64, and no DASH fixtures packaged. The separate R8 unsigned release check produced 6,275,139 bytes. It is not the downloadable debug build.
-- [Emulator HTML report](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/artifacts/17516858689) · [job](https://github.com/Byan1306/aeri-android/actions/runs/50985773586/job/157405291137) · Android 15 API 35 x86_64 · 27 passed, zero failures and zero ignored. LivePlaybackTest ran with aeriLive=true and passed in 9.143 seconds. It exercised the original source protocol via scripted manifest/search/stream JSON, Rust JNI, MediaController, PlaybackService and the production HTTPS loader. Media3 played a six-second public-domain [Für Elise sample](https://commons.wikimedia.org/wiki/Special:Redirect/page/160946030) to completion. The test checked playing state, final position, track ID and the visible title. It does not prove live add-on discovery, YouTube playback, physical audio output or PC parity.
+[Actions 50994977832](https://github.com/Byan1306/aeri-android/actions/runs/50994977832) passed all seven jobs for [7de47fd](https://github.com/Byan1306/aeri-android/commit/7de47fda0a60f32bdbc00db9b9add4748711c779). The following are development APKs. Extract one APK from its ZIP. Hashes of the downloaded APKs matched the CI logs.
 
-## Evidence and priority
+| Artifact | APK bytes | SHA-256 of APK |
+| --- | ---: | --- |
+| [ARM64 R8 preview](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17520048130) | 7,548,941 | `7866a12805e9e46552e04ce6dd051ce19d0eb43e09f1d79d2758b0e8654de8c2` |
+| [Universal R8 preview](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17520551998) | 19,317,224 | `5f8951de4b12f1170cdadf5bc419524a3356fd92d26c03df2c3e914ee1ba7109` |
+| [Universal debug](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17519599110) | 37,829,682 | `bfb8f3bbf378a7266289f8eea494bcf75d2765c73a0610f48fa12d6c6a27dfba` |
 
-The priority is standalone in-app playback with the portable desktop logic. Keep the existing Jam, cloud, search and performance work. Full PC parity remains open.
+CI verified v2 and v3 signatures on both R8 builds. Their shared temporary certificate has SHA-256 `3E53F6C19E3666D912C06E401FF708F04936F22B9C5CE50655E291C6E842994B`. Debug and other runs can use different keys. Back up the library and retain the original media before changing signers. No publisher credentials were used. [Final signing](scripts/RELEASE.md) requires a stable owner-controlled key.
 
-- 🟢 [fbc5dfd](https://github.com/Byan1306/aeri-android/actions/runs/50985074077) passed all seven jobs. [25 Android tests passed](https://github.com/Byan1306/aeri-android/actions/runs/50985074077/artifacts/17516861091) on API 35 x86_64 with zero ignored. The two PlaybackEngineTest paths used generated PCM. [Debug APK](https://github.com/Byan1306/aeri-android/actions/runs/50985074077/artifacts/17516142387).
-- 🟢 [f0d2298](https://github.com/Byan1306/aeri-android/actions/runs/50985395086) passed seven jobs and [26/26 emulator tests](https://github.com/Byan1306/aeri-android/actions/runs/50985395086/artifacts/17517256160), including relative DASH fragments and AAC decoding to end of stream. The [debug APK](https://github.com/Byan1306/aeri-android/actions/runs/50985395086/artifacts/17517226328) SHA-256 matched 3bc7800b80e3f79259d54c75a3fb89199f584a7014681644c5eea87b3a89442e after download. All four ELF libraries export nativePage. No DASH fixtures in the APK.
-- 🟢 23 host Rust tests including 10 original desktop tests, strict Clippy and locked builds. The five shared source files were compared byte for byte with [upstream 6401346](https://github.com/grapedjuice/ytm-rs/tree/64013465633b47a5571377937e301a7be4128304). CI checks Kotlin unit tests, lint, 15 desktop bridge tests, two Python cloud tests, one Worker test, all four native ABIs, the debug signature and an optimized unsigned release.
-- 🟢 Host JNI with Java -Xcheck:jni rejected malformed and oversized input. The live Commons script returned 12 eligible recordings over two pages and probed Vorbis at 44.1 kHz. A separate host JVM with Android types substituted ran the Kotlin client and JNI, fetched six tracks on each page and downloaded a six-second Vorbis sample (Commons 160946030, 48 kHz, 222643 bytes). FFmpeg decoded the complete file. The add-on metadata for this sample was simulated.
-- 🟡 Desktop add-on protocol over public HTTPS. Native selection, version matching, duration filtering, endpoint construction, renewal, URL and DNS checks are implemented. Confirm a real authorized add-on, provider-specific options, automatic inline renewal and consecutive tracks. Selection currently plays one temporary track. No automatic multi-source takeover, PC cache or gapless handoff.
-- 🟡 YouTube links and optional Data API search stay inside Aeri. Tests cover link parsing, local associations, headers, WebView configuration and request filters. Playback of a real embeddable video, key-based search and a physical phone remain unverified. Embedded playback requires a visible player. Do not connect private WEB_REMIX requests or transfer desktop cookies. The offline parser supports songs, not all Aeri PC pages.
-- 🟡 Cloud conflict handling and Jam reconnect. A disposable live cloud group handled create/read/update, refused stale writes (412) and was deleted (204 then 404). Two host Kotlin clients tested add, unlike and delete. The live relay carried queue state and ticks, and a guest rejoined after its socket dropped. Verify two physical devices, host migration, guest controls and actual audio timing against Aeri PC.
-- 🟡 Playback timers sleep on pause and UI polling stops when inactive. The artwork cache remains in place. Battery, RAM and playback latency still need measurements on real hardware.
-- 🔴 Direct standalone YouTube Music audio in Media3 and account library sync lack an authorized integration. No desktop extractor or Node.js binary is bundled. Production signing and physical acceptance are outstanding. The push workflow never uses the publisher key.
+## Evidence and limits
 
-## Changes in order
+- [Android report](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17520723709) · API 35 x86_64 emulator, debug, 31 tests, 0 failures, 0 ignored, 31.522 seconds. Includes JNI, the Media3 EQ processor, channel isolation, flush, source handling, DASH fixtures, Jam reconnect, cloud conflicts and merges. The universal R8 build passed a separate [launch check](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17520412937). The ARM64 build has not run on physical hardware.
+- With `aeriLive=true`, [LivePlaybackTest](app/src/androidTest/java/dev/byan/aeri/LivePlaybackTest.kt) used a real [public-domain Für Elise recording](https://commons.wikimedia.org/wiki/Special:Redirect/page/160946030). The service test took 14.837 s. It checked playback, automatic transition between two opaque IDs for the same excerpt, end position and visible title. The add-on manifest and metadata were scripted. A live supplier and gapless output remain unverified.
+- The second live test took 9.269 s. Rodio, Symphonia and CPAL sent exactly 288047 stereo frames to the AAudio callback after checking the recording hash. The instrumented decoder accepts at most 2 MiB and renders up to 10 seconds. No acoustic measurement was made. ExoPlayer remains the default.
+- 63 Rust tests passed in CI and locally in debug and release. Strict Clippy, Kotlin unit tests, lint, 15 bridge tests, two Python cloud tests and one Worker test passed. The universal APKs include arm64-v8a, armeabi-v7a, x86 and x86_64. Checked ELF LOAD alignment of 16384, JNI exports for page, preset, PCM and preview, AAudio linkage and uncompressed native ZIP offsets. Actual 16 KiB devices remain untested.
+- [Android screenshots](https://github.com/Byan1306/aeri-android/actions/runs/50994977832/artifacts/17519944158) compared with the published desktop [home](../docs/readme/home.jpg) and [search](../docs/readme/search.jpg) references. Android has a bottom navigation bar and a library import screen. The desktop sidebar, cover rows, cards and player are still different. These are different libraries. No pixel-level match is claimed.
+
+## Current scope
+
+1. Media3 owns background playback, queue and Android controls. The desktop ten-band Rust EQ runs on supported PCM16 with presets and persisted manual gains. The source queue retains up to 50 temporary tickets. Five seconds of preload are configured. Measure actual preloading, reconnection and energy use on hardware.
+2. Import owned files from Home or supply permitted HTTPS media. Search supports library matches, optional metadata and trusted add-ons. Standalone Commons and Jamendo searches and the automatic WebView route were removed from the UI. No provider is preconfigured. The public sample is only test evidence. There is no authorized standalone YouTube Music stream or account integration in this build.
+3. Rust compiles desktop presets and egui 0.37 colors. Tests cover 30 IDs and locale selection from 23 catalogs. APKs include 21 font files and six license files. Only selected strings and visual properties are applied. Compose still renders the screens. Shared eframe and winit views, shaders, full localization, theme marketplace and karaoke rendering remain open.
+
+## Resume here
+
+1. Fetch android-port, check the branch, status and latest job results. Use the full checkout with JDK 17, Gradle 8.13, SDK 35, NDK 27.2.12479018 and stable Rust. From the repository root on Linux with a dedicated API 35 emulator connected run the following.
+
+```sh
+cargo test --manifest-path android/core/Cargo.toml --locked
+cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
+ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" bash android/scripts/build-native.sh
+gradle -p android --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=true
+```
+
+2. For Actions enable live_audio or add `[live audio]` to the push message. Confirm both live tests executed in the HTML report. Keep generated audio fixtures separate from live evidence.
+3. Follow [physical checks](A35_ACCEPTANCE.md) with the computer off. Prioritize long tracks, screen lock, route changes and network loss. Check two-device Jam and encrypted sync. Record battery, RAM and latency, excluding private URLs and credentials.
+4. Extend the bounded native path with streaming, a bounded ring buffer, cancellation, seeking and route restarts under one MediaSession. Retain ExoPlayer until long-form and recovery tests pass. Measure sample continuity, then add normalization and crossfade. Isolate the desktop shell from desktop services before hosting it with eframe on Android.
+
+## Earlier builds and regressions
 
 | Commits | Evidence or follow-up |
 | --- | --- |
@@ -37,21 +60,3 @@ The priority is standalone in-app playback with the portable desktop logic. Keep
 | fbc5dfd, 480046a, f0d2298 | The UI test now types a link and checks button state. Shared desktop history and URL expiry. Added generated test-only AAC and MPD. |
 | d4b04cd, 2f73333 | Opt-in live playback, consistent add-on user agent and desktop parity audit. |
 | 6bc7b7c, 9210723 | Test results, resume commands and independent APK checks. |
-
-## Resume here
-
-1. Check `git remote -v`, `git branch --show-current`, `git status --short`, `git log -6 --oneline` and `git fetch origin android-port`. Verify account Byan1306 and a clean, up-to-date android-port before edits. Never force-push. Read the latest Actions report and this file before repeating work.
-2. From the full checkout on Linux x86_64 use JDK 17, Gradle 8.13, SDK 35, NDK 27.2.12479018 and stable Rust. Run the following at the repository root with an API 35 x86_64 emulator connected.
-
-```sh
-cargo test --manifest-path android/core/Cargo.toml --locked
-cargo clippy --manifest-path android/core/Cargo.toml --locked --all-targets -- -D warnings
-ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" bash android/scripts/build-native.sh
-gradle -p android --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
-gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=true
-bash android/scripts/smoke-music.sh
-```
-
-3. To run network checks on Actions, select Android development build on android-port and enable live_audio. A push containing `[live audio]` also enables the fixed public sample. The live test is explicitly skipped in ordinary offline runs. Check the HTML report for actual executions. Never use personal data or print signed URLs.
-4. First validate phone-only playback with the PC off. Search open audio for Beethoven, seek, lock the screen, pause from the notification and change output. Paste a permitted video link into Play link in Aeri and tap the visible player. Check background stop and a restricted video. Test one trusted add-on with inline and stream responses. Record device, OS, format, position and redacted failures. Use `ANDROID_SERIAL` and `ANDROID_NDK_HOME` with `bash android/scripts/device-test.sh` for a connected phone.
-5. Next address remaining source handoff and queue parity. Resume full Jam, cloud and performance validation after playback. Use the manual Sign Android release candidate workflow only with publisher-owned signing credentials and separate release approval. Keep this handoff current after each functional commit.
