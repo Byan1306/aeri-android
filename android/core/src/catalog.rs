@@ -18,8 +18,9 @@ pub fn songs(query: &str, signed_in: bool) -> anyhow::Result<String> {
     let query = query.trim();
     anyhow::ensure!(!query.is_empty(), "search query is empty");
     let api = api()?.clone();
+    let query = query.to_owned();
     let page = crate::platform::runtime()?.block_on(async move {
-        ytm::search_songs_page(&api, query, signed_in).await
+        ytm::search_songs_page(&api, &query, signed_in).await
     })?;
     Ok(serde_json::json!({"tracks": page.tracks, "continuation": page.continuation}).to_string())
 }
@@ -27,8 +28,9 @@ pub fn songs(query: &str, signed_in: bool) -> anyhow::Result<String> {
 pub fn more(token: &str, signed_in: bool) -> anyhow::Result<String> {
     anyhow::ensure!(!token.is_empty(), "continuation token is empty");
     let api = api()?.clone();
+    let token = token.to_owned();
     let page = crate::platform::runtime()?.block_on(async move {
-        ytm::search_more(&api, token, signed_in).await
+        ytm::search_more(&api, &token, signed_in).await
     })?;
     Ok(serde_json::json!({"tracks": page.tracks, "continuation": page.continuation}).to_string())
 }
@@ -49,15 +51,16 @@ pub fn search(query: &str, kind: &str, signed_in: bool) -> anyhow::Result<String
         _ => anyhow::bail!("unknown original Aeri search category"),
     };
     let api = api()?.clone();
+    let query = query.to_owned();
     let result = crate::platform::runtime()?.block_on(async move {
         if matches!(filter, ytm::Filter::Videos) {
-            let page = ytm::search_videos_page(&api, query, signed_in).await?;
+            let page = ytm::search_videos_page(&api, &query, signed_in).await?;
             Ok::<_, anyhow::Error>(serde_json::json!({"tracks": page.tracks, "continuation": page.continuation}))
         } else if matches!(filter, ytm::Filter::Episodes) {
-            let tracks = ytm::search_episodes(&api, query, signed_in).await?;
+            let tracks = ytm::search_episodes(&api, &query, signed_in).await?;
             Ok(serde_json::json!({"tracks": tracks, "continuation": null}))
         } else {
-            let cards = ytm::search_cards(&api, query, filter, signed_in).await?;
+            let cards = ytm::search_cards(&api, &query, filter, signed_in).await?;
             Ok(serde_json::json!({"cards": cards, "continuation": null}))
         }
     })?;
@@ -69,7 +72,7 @@ pub fn lead(query: &str, signed_in: bool) -> anyhow::Result<String> {
     anyhow::ensure!(!query.is_empty(), "search query is empty");
     let api = api()?.clone();
     let lead = crate::platform::runtime()?.block_on(async move {
-        ytm::search_lead(&api, query, signed_in).await
+        ytm::search_lead(&api, &query, signed_in).await
     })?;
     let spelling = match lead.spelling {
         Some(ytm::Spelling::ShowingFor(value)) => serde_json::json!({"showingFor": value}),
