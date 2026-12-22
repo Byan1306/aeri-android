@@ -276,9 +276,14 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         }.onFailure{message=it.message?:"Cannot join Jam"}
     }
     val songsById by remember { derivedStateOf { songs.associateBy{it.id} } }
-    fun hostTracks(p:MediaController):List<Pair<Int,Song>> =
-        List(minOf(p.mediaItemCount,200)){i->i to songsById[p.getMediaItemAt(i).mediaId]}
-            .mapNotNull{(index,track)->track?.takeIf{DesktopCatalog.validId(it.videoId)}?.let{index to it}}
+    fun hostTracks(p:MediaController):List<Pair<Int,Song>> {
+        val start=(p.currentMediaItemIndex-20).coerceAtLeast(0)
+        val end=minOf(p.mediaItemCount,p.currentMediaItemIndex+100)
+        return (start until end).mapNotNull { index->
+            val track=songsById[p.getMediaItemAt(index).mediaId]
+            track?.takeIf{DesktopCatalog.validId(it.videoId)}?.let{index to it}
+        }
+    }
     DisposableEffect(jam){
         val connection=jam
         onDispose{connection?.close()}
@@ -317,8 +322,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         val tracks=if(current==null)emptyList()else list.map{it.second}
                         val vid=current?.videoId.orEmpty()
                         val playingNow=current!=null&&p.isPlaying
-                        val signature=tracks.joinToString(","){it.videoId}+"|$i|$vid|$playingNow"
-                        conn.hostState(tracks,i,vid,if(current==null)0 else p.currentPosition,playingNow,signature!=previous)
+                        val credits=if(current==null)emptyList() else list.map{conn.credit(p.getMediaItemAt(it.first))}
+                        val signature=tracks.joinToString(","){it.videoId}+"|$i|$vid|$playingNow|${credits.hashCode()}"
+                        conn.hostState(tracks,i,vid,if(current==null)0 else p.currentPosition,playingNow,signature!=previous,credits)
                         previous=signature
                     }else previous=""
                     delay(2000)
@@ -328,7 +334,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     p.pause()
                     val list=hostTracks(p);val i=list.indexOfFirst{it.first==p.currentMediaItemIndex}
                     val current=list.getOrNull(i)?.second
-                    conn.hostState(if(current==null)emptyList()else list.map{it.second},i,current?.videoId.orEmpty(),p.currentPosition,false,true)
+                    conn.hostState(if(current==null)emptyList()else list.map{it.second},i,current?.videoId.orEmpty(),p.currentPosition,false,true,
+                        if(current==null)emptyList()else list.map{conn.credit(p.getMediaItemAt(it.first))})
                 }
             }
         }
@@ -345,8 +352,17 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     if(!room.allowQueue)return@collect
                     val song=songs.find{it.videoId==cmd.optJSONObject("track")?.optString("id")&&DesktopCatalog.validId(it.videoId)}
                     if(song==null){message="Jam request unavailable in your authorized library";return@collect}
-                    if(p.mediaItemCount>=200)return@collect
-                    if(kind=="next")p.addMediaItem((p.currentMediaItemIndex+1).coerceIn(0,p.mediaItemCount),song.item())else p.addMediaItem(song.item())
+                    val start=(p.currentMediaItemIndex+1).coerceIn(0,p.mediaItemCount)
+                    val owner=cmd.getString("from")
+                    val waiting=(start until p.mediaItemCount).asSequence()
+                        .mapNotNull{conn.credit(p.getMediaItemAt(it))}
+                        .filter{it.owner==owner}.take(5).count()
+                    if(waiting>=5)return@collect
+                    val item=conn.guestItem(song,cmd)
+                    var at=start
+                    if(kind=="add")while(at<p.mediaItemCount && conn.credit(p.getMediaItemAt(at))!=null)at++
+                    p.addMediaItem(at,item)
+                    if(p.mediaItemCount==1){p.prepare();p.play()}
                 }else if(room.control)when(kind){
                     "toggle"->if(p.isPlaying)p.pause()else p.play()
                     "skip"->p.seekToNextMediaItem()
@@ -746,9 +762,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         val matched=songs.any{it.videoId.isNotBlank()&&it.videoId==tick?.id}
                                         if(tick!=null&&!matched)Text("Waiting for a matching authorized track",color=Soft)
                                         if(jamRoom.control)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                            IconButton(onClick={jam?.request("seek",position-10000)}){Icon(Icons.Filled.Replay10,"Jam back ten seconds")}
                                             IconButton(onClick={jam?.request("prev")}){Icon(Icons.Filled.SkipPrevious,"Jam previous")}
                                             IconButton(onClick={jam?.request("toggle")}){Icon(if(tick?.playing==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Jam play or pause")}
                                             IconButton(onClick={jam?.request("skip")}){Icon(Icons.Filled.SkipNext,"Jam next")}
+                                            IconButton(onClick={jam?.request("seek",position+10000)}){Icon(Icons.Filled.Forward10,"Jam forward ten seconds")}
                                         }
                                         jamRoom.tracks.take(5).forEachIndexed{index,t->
                                             TextButton(enabled=jamRoom.control,onClick={jam?.request("jump",index.toLong())}){Text(t.title,maxLines=1)}

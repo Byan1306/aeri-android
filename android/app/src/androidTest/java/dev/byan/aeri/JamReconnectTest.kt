@@ -45,7 +45,17 @@ class JamReconnectTest {
             first.receive("""{"t":"ended"}""")
             assertTrue(jam.room.value.isHost)
             repeat(2) { jam.hostState(emptyList(),0,"",0,false,false) }
+            // Identical paused ticks are suppressed. Seeking must still send a tick.
+            jam.hostState(emptyList(),0,"",3000,false,false)
             assertEquals(listOf("state","tick"),second.sent.map{JSONObject(it).getString("t")}.filter{it!="ping"})
+            val song=Song("local","test","artist","https://example.invalid/track",videoId="Abc123-_xyz")
+            val request=JSONObject().put("from","a").put("name","Guest")
+            val entries=List(2){jam.credit(jam.guestItem(song,request))}
+            assertNotEquals(entries[0]?.id,entries[1]?.id)
+            jam.hostState(listOf(song,song),0,song.videoId,0,false,true,entries)
+            val state=second.sent.map(::JSONObject).last{it.getString("t")=="state"}
+            assertEquals("Guest",state.getJSONObject("by").getString(song.videoId))
+            assertEquals(2,JamWire.queue(state).size)
             second.receive("""{"t":"error","code":"rate"}""")
             assertTrue(jam.room.value.connected)
             second.receive("""{"t":"ended"}""")

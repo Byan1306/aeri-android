@@ -25,6 +25,23 @@ object JamWire {
             .put("album",if(song.album.isBlank())JSONObject.NULL else JSONObject().put("name",song.album.take(256)).put("id",JSONObject.NULL))
             .put("duration",JSONObject.NULL).put("thumbs",JSONArray()).put("track_nr",JSONObject.NULL).put("plays",JSONObject.NULL)
     }
+    // Credits are per occurrence. Older clients use the video-keyed fallback maps.
+    fun credits(packet:JSONObject, tracks:List<Song>, entries:List<JamCredit?>) {
+        require(entries.size==tracks.size)
+        val aligned=JSONArray()
+        val owners=JSONObject()
+        val names=JSONObject()
+        entries.forEachIndexed { index, credit ->
+            if(credit==null)aligned.put(JSONObject.NULL) else {
+                val id=tracks[index].videoId
+                owners.put(id,credit.owner)
+                names.put(id,credit.name)
+                aligned.put(JSONObject().put("id",credit.id).put("owner",credit.owner).put("by",credit.name))
+            }
+        }
+        packet.put("by",names).put("owner",owners).put("guest_waiting",5)
+        if(entries.any{it!=null})packet.put("entries",aligned)
+    }
     fun queue(value:JSONObject):List<DesktopTrack>{
         val array=value.getJSONArray("queue")
         require(array.length()<=200)
@@ -66,3 +83,6 @@ data class JamRoom(val connected:Boolean=false,val you:String="",val host:String
                    val tick:JamTick?=null,val status:String="Connecting…"){
     val isHost:Boolean get()=connected&&you.isNotEmpty()&&you==host
 }
+
+
+data class JamCredit(val id:String,val owner:String,val name:String)

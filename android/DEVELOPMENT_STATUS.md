@@ -28,3 +28,7 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 - cc4a735 · parser. 🟡 Position updates now stop in the background or on pause. The A–B loop timer sleeps on pause. Release shrinking is enabled with JNI names kept. Validate release separately; no size or battery reduction measured. PlaybackEngineTest exercises a native result and a generated offline WAV to end-of-stream on ExoPlayer.
 
 - 65d44af · playback and R8. CI now checks strict Clippy, APK signature, four packaged native libraries, SHA-256 and a separate unsigned release build. It never loads signing credentials on push.
+
+- a2c8af7 · [Actions 50981465618](https://github.com/Byan1306/aeri-android/actions/runs/50981465618) adds release validation. 9c9e71f passed all six jobs.
+- 🟢 Live protocol smoke tests from a separate client. A disposable Cloudflare library accepted a create/read/update, rejected a stale write with 412, retained the newer blob and was deleted (204 followed by 404). The live Jam relay delivered state and ticks on two joins to a temporary room, then received end. Neither test used personal data.
+- 🟡 Android host now publishes occurrence IDs and fallback owner maps, limits waiting requests to five per guest and sends fewer ticks when idle. Verify with JamReconnectTest, then desktop and phone together. Guest seek controls use ten-second increments.

@@ -20,6 +20,26 @@ class JamClient internal constructor(address:String,val code:String,name:String,
     constructor(address:String,code:String,name:String,create:Boolean):this(address,code,name,create,client)
     val creating=create
     private var needsState=true
+    private var lastSent:JamTick?=null
+    private val sessionId=java.util.UUID.randomUUID().toString()
+
+    // Keep attribution tied to this room, including repeated instances of one track.
+    fun guestItem(song:Song, request:JSONObject):androidx.media3.common.MediaItem {
+        val item=song.item()
+        val extras=android.os.Bundle().apply {
+            putString("jamSession",sessionId)
+            putString("jamId",java.util.UUID.randomUUID().toString())
+            putString("jamOwner",request.getString("from"))
+            putString("jamName",request.optString("name").take(40))
+        }
+        return item.buildUpon().setMediaMetadata(item.mediaMetadata.buildUpon().setExtras(extras).build()).build()
+    }
+    fun credit(item:androidx.media3.common.MediaItem):JamCredit? {
+        val data=item.mediaMetadata.extras?:return null
+        if(data.getString("jamSession")!=sessionId)return null
+        return JamCredit(data.getString("jamId")?:return null,
+            data.getString("jamOwner")?:return null,data.getString("jamName").orEmpty())
+    }
     private var deadline:Job?=null
     private val endpoint=URI(address.trim().trimEnd('/')).also{
         require(it.scheme=="wss"&&!it.host.isNullOrBlank()&&it.userInfo==null&&it.rawPath.isNullOrEmpty()&&it.rawQuery==null&&it.rawFragment==null){"Use a WSS Jam relay"}
@@ -130,10 +150,14 @@ class JamClient internal constructor(address:String,val code:String,name:String,
                 val now=System.currentTimeMillis();val sent=v.optLong("c",now);val rtt=now-sent
                 if(rtt in 0..5000&&rtt<bestRtt){bestRtt=rtt;offset=(v.optLong("s",now)-(sent+rtt/2)).coerceIn(-86_400_000L,86_400_000L)}
             }
-            "req"->if(old.isHost)v.optJSONObject("cmd")?.let{requests.tryEmit(it)}
+            "req"->if(old.isHost) {
+                val from=v.getString("from")
+                require(from.length in 1..128)
+                requests.tryEmit(v.getJSONObject("cmd").put("from",from).put("name",v.optString("name").take(40)))
+            }
             "error"->{
                 val reason=v.optString("code").take(40)
-                if(reason in listOf("rate","denied"))room.value=old.copy(status="Request refused: $reason")
+                if(reason in listOf("rate","denied") || (reason=="bad" && old.connected))room.value=old.copy(status="Request refused: $reason")
                 else{room.value=old.copy(connected=false,status="Jam refused: $reason");closed=true;ws.close(1000,"refused");scope.cancel()}
             }
             "ended"->{room.value=old.copy(connected=false,status="Host ended the Jam");closed=true;ws.close(1000,"ended");scope.cancel()}
@@ -153,14 +177,22 @@ class JamClient internal constructor(address:String,val code:String,name:String,
         if(room.value.isHost&&send(JSONObject().put("t","control").put("on",control).put("queue",queue)))
             room.value=room.value.copy(control=control,allowQueue=queue)
     }
-    @Synchronized fun hostState(tracks:List<Song>,index:Int,id:String,pos:Long,playing:Boolean,full:Boolean){
+    @Synchronized fun hostState(tracks:List<Song>,index:Int,id:String,pos:Long,playing:Boolean,full:Boolean,
+                                credits:List<JamCredit?> = List(tracks.size){null}){
         if(!room.value.isHost)return
         val snapshot=full||needsState
+        val now=android.os.SystemClock.elapsedRealtime()
+        val previous=lastSent
+        if(!snapshot && previous!=null && previous.id==id && previous.playing==playing &&
+            kotlin.math.abs(previous.target(now)-pos)<1500 && (!playing || now-previous.received<15000))return
         val message=JSONObject().put("t",if(snapshot)"state" else "tick").put("vid",id)
             .put("pos",pos.coerceIn(0,86_400_000)).put("playing",playing)
-        if(snapshot)message.put("queue",JSONArray(tracks.map(JamWire::track))).put("index",index.coerceAtLeast(0))
-            .put("by",JSONObject()).put("owner",JSONObject()).put("guest_waiting",5)
+        if(snapshot) {
+            message.put("queue",JSONArray(tracks.map(JamWire::track))).put("index",index.coerceAtLeast(0))
+            JamWire.credits(message,tracks,credits)
+        }
         needsState=!send(message)
+        if(!needsState)lastSent=JamTick(id,pos,playing,now)
     }
     @Synchronized fun close(end:Boolean=false){
         if(closed)return
