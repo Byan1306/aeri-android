@@ -18,7 +18,7 @@ Run `python server.py --db /private/aeri-cloud.sqlite3` on a persistent host. It
 
 Run `python -m unittest -v` and `node --test worker.test.mjs`. Tests exercise authentication, size/quota, concurrent revision checks and deletion with local/fake storage. They do not verify a live deployed Worker.
 
-Start the paired PC bridge with `--cloud-url https://YOUR-SERVER` and enter the same private key when prompted. It synchronizes the portable PC library every two minutes; it is not a direct edit to the original YouTube Music account. On Android, enter the same address and key in Settings → Cloud library. Turn on optional foreground auto-sync or tap Sync now. You can sync when the PC is offline, provided the server is reachable.
+Start the paired PC bridge with `--cloud-url https://YOUR-SERVER` and enter the same private key when prompted. It synchronizes the portable PC library every two minutes; it is not a direct edit to the original YouTube Music account. On Android, enter the same address and key in Settings → Cloud library. The Android client stores its pairing encrypted with Android Keystore (device-only); Disconnect cloud removes the saved pairing. Turn on optional foreground auto-sync or tap Sync now. You can sync when the PC is offline, provided the server is reachable.
 
 The beta merges additions, playlist membership, favorites and maximum play totals. Removal/unlike propagation and playlist order reconciliation are not yet supported. Actual account login, music streaming and Jam use separate mechanisms.
 

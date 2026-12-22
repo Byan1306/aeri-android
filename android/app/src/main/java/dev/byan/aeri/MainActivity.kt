@@ -125,11 +125,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var jamCode by remember { mutableStateOf("") }
     val emptyJam=remember{ kotlinx.coroutines.flow.MutableStateFlow(JamRoom(status="Not connected")) }
     val jamRoom by (jam?.room?:emptyJam).collectAsState()
-    var cloud by remember { mutableStateOf<CloudLibrary?>(null) }
-    var cloudAddress by remember { mutableStateOf(context.getString(dev.byan.aeri.R.string.cloud_server_url)) }
+    val cloudCredentials=remember{CloudCredentials(context)}
+    val savedCloud=remember{runCatching{cloudCredentials.restore()}.getOrNull()}
+    var cloud by remember { mutableStateOf(savedCloud?.let{runCatching{CloudLibrary(it.address,it.key)}.getOrNull()}) }
+    var cloudAddress by remember { mutableStateOf(savedCloud?.address?:context.getString(dev.byan.aeri.R.string.cloud_server_url)) }
     var cloudKey by remember { mutableStateOf("") }
     var showCloudKey by remember { mutableStateOf(false) }
-    var cloudAuto by remember { mutableStateOf(false) }
+    var cloudAuto by remember { mutableStateOf(savedCloud?.automatic==true) }
     var cloudBusy by remember { mutableStateOf(false) }
     var cloudStatus by remember { mutableStateOf("") }
     val scope=rememberCoroutineScope()
@@ -702,10 +704,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     Button(onClick={scope.launch{syncCloud()}},enabled=!cloudBusy){Text(if(cloudBusy)"Syncing…" else "Sync now")}
                                     Row(verticalAlignment=Alignment.CenterVertically){
                                         Column(Modifier.weight(1f)){Text("Automatic cloud sync");Text("Every two minutes while open",color=Soft,fontSize=12.sp)}
-                                        Switch(checked=cloudAuto,onCheckedChange={cloudAuto=it})
+                                        Switch(checked=cloudAuto,onCheckedChange={cloudAuto=it;cloudCredentials.automatic(it)})
                                     }
                                     if(cloudStatus.isNotBlank())Text(cloudStatus,color=Soft)
-                                    TextButton(onClick={cloudAuto=false;cloud=null;cloudKey="";cloudStatus=""}){Text("Disconnect cloud")}
+                                    TextButton(onClick={cloudAuto=false;cloud=null;cloudKey="";cloudStatus="";runCatching{cloudCredentials.clear()}.onFailure{message="Could not forget saved cloud pairing"}}){Text("Disconnect cloud")}
                                     TextButton(onClick={dialog="deleteCloud"},enabled=!cloudBusy){Text("Delete encrypted cloud backup",color=MaterialTheme.colorScheme.error)}
                                 }
                             }
@@ -812,11 +814,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     message="Key copied; store it privately"
                 }){Text("Copy private key")}
             }},confirmButton={TextButton(onClick={
-                runCatching{CloudLibrary(cloudAddress,cloudKey)}.onSuccess{cloud=it;cloudKey="";showCloudKey=false;cloudStatus="Ready to sync";dialog=""}
+                runCatching{CloudLibrary(cloudAddress,cloudKey).also{cloudCredentials.save(cloudAddress,cloudKey,false)}}.onSuccess{cloud=it;cloudKey="";showCloudKey=false;cloudStatus="Ready to sync";dialog=""}
                     .onFailure{message=it.message?:"Invalid cloud configuration"}
             }){Text("Connect")}},dismissButton={TextButton(onClick={dialog="";cloudKey="";showCloudKey=false}){Text("Cancel")}})
             "deleteCloud"->AlertDialog(onDismissRequest={dialog=""},title={Text("Delete cloud backup?")},text={Text("This deletes the encrypted copy from the server. Local libraries are kept.")},confirmButton={TextButton(onClick={
-                val client=cloud;cloudAuto=false;dialog=""
+                val client=cloud;cloudAuto=false;cloudCredentials.automatic(false);dialog=""
                 scope.launch{
                     cloudBusy=true
                     try{if(client!=null)withContext(Dispatchers.IO){client.remove()};cloudStatus="Cloud backup deleted";message=cloudStatus}
