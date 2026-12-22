@@ -43,6 +43,7 @@ pub struct PlaylistSort {
     pub actions: serde_json::Value,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtistReleaseSource {
     pub browse_id: String,
     pub params: String,
