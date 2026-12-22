@@ -70,7 +70,14 @@ impl Api {
             .header("X-YouTube-Client-Version",&web.version)
             .header("Cookie",CONSENT).header("X-Goog-Visitor-Id",&web.visitor_data)
             .timeout(Duration::from_secs(15)).json(&body).send().await?;
-        let response = response.error_for_status()?;
+        let status = response.status();
+        if !status.is_success() {
+            let raw = response.text().await.unwrap_or_default();
+            let msg = serde_json::from_str::<Value>(&raw).ok()
+                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            return Err(ApiError { status: status.as_u16(), msg }.into());
+        }
         let value: Value = response.json().await?;
         if web.visitor_data.is_empty() {
             if let Some(visitor) = value["responseContext"]["visitorData"].as_str().filter(|s| !s.is_empty()) {
