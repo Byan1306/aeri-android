@@ -14,15 +14,16 @@ import java.util.UUID
 data class Song(val id: String, val title: String, val artist: String, val uri: String,
                 val album: String = "", val favorite: Boolean = false, val lyrics: String = "",
                 val plays: Int = 0, val recent: Long = 0, val artwork: String = "",
-                val downloadable: Boolean = false, val offlineUri: String = "", val videoId: String = "", val lyricsUrl: String = "") {
+                val downloadable: Boolean = false, val offlineUri: String = "", val videoId: String = "", val lyricsUrl: String = "", val downloadUrl: String = "",
+                val sourceUrl: String = "", val licenseUrl: String = "") {
     fun item(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(offlineUri.ifBlank { uri })
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).apply { if (Catalog.https(artwork)) setArtworkUri(Uri.parse(artwork)) }.build()).build()
     fun json() = JSONObject().put("id",id).put("title",title).put("artist",artist)
-        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent).put("artwork",artwork).put("downloadable",downloadable).put("offlineUri",offlineUri).put("videoId",videoId).put("lyricsUrl",lyricsUrl)
+        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent).put("artwork",artwork).put("downloadable",downloadable).put("offlineUri",offlineUri).put("videoId",videoId).put("lyricsUrl",lyricsUrl).put("downloadUrl",downloadUrl).put("sourceUrl",sourceUrl).put("licenseUrl",licenseUrl)
     companion object {
         fun from(o: JSONObject) = Song(o.getString("id"),o.getString("title"),o.optString("artist"),
             o.getString("uri"),o.optString("album"),o.optBoolean("favorite"),o.optString("lyrics"),
-            o.optInt("plays"),o.optLong("recent"),o.optString("artwork"),o.optBoolean("downloadable"),o.optString("offlineUri"),o.optString("videoId"),o.optString("lyricsUrl"))
+            o.optInt("plays"),o.optLong("recent"),o.optString("artwork"),o.optBoolean("downloadable"),o.optString("offlineUri"),o.optString("videoId"),o.optString("lyricsUrl"),o.optString("downloadUrl"),o.optString("sourceUrl"),o.optString("licenseUrl"))
     }
 }
 data class Playlist(val id: String, val name: String, val tracks: List<String>) {

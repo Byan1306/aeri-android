@@ -18,6 +18,18 @@ class CatalogInstrumentedTest {
         assertEquals("[00:01]hello",a.lyrics)
         assertTrue(runCatching{Catalog.parse(json.replace("https://","file://"))}.isFailure)
     }
+    @Test fun jamendoRespectsDownloadPermission(){
+        val response="""{"headers":{"status":"success"},"results":[
+            {"id":"10","name":"Allowed","artist_name":"Artist","audio":"https://example.org/a.mp3","audiodownload":"https://example.org/d.mp3","audiodownload_allowed":true},
+            {"id":"11","name":"Denied","artist_name":"Artist","audio":"https://example.org/b.mp3","audiodownload":"https://example.org/e.mp3","audiodownload_allowed":false}]}"""
+        val tracks=Jamendo.parse(response)
+        assertEquals(2,tracks.size)
+        assertTrue(tracks[0].downloadable)
+        assertEquals("https://example.org/d.mp3",tracks[0].downloadUrl)
+        assertFalse(tracks[1].downloadable)
+        assertEquals("",tracks[1].downloadUrl)
+        assertEquals("https://www.jamendo.com/track/10",tracks[0].sourceUrl)
+    }
     @Test fun portableRoundTripPreservesLocalFiles(){
         val a=Catalog.parse(json).single()
         val local=Song("local","Private","Test","content://private/song")

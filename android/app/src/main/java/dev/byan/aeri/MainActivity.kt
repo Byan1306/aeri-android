@@ -100,6 +100,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var desktopFingerprint by remember { mutableStateOf("") }
     var desktopToken by remember { mutableStateOf("") }
     var catalogUrl by remember { mutableStateOf("") }
+    var jamendoId by remember { mutableStateOf("") }
+    var jamendoResults by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var jamendoOffset by remember { mutableIntStateOf(0) }
+    var jamendoQuery by remember { mutableStateOf("") }
+    var jamendoMore by remember { mutableStateOf(false) }
     var syncBusy by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     val prefs=remember { context.getSharedPreferences("appearance",0) }
@@ -143,6 +148,27 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             catch(e:Exception){message=e.message?:"Catalog unavailable"}
             finally{busy=false}
         }
+    }
+    fun searchJamendo(more:Boolean=false){
+        if(jamendoId.isBlank()){dialog="jamendo";return}
+        val requested=if(more)jamendoQuery else search.trim()
+        val offset=if(more)jamendoOffset+30 else 0
+        scope.launch{
+            busy=true
+            try{
+                val found=withContext(Dispatchers.IO){Jamendo.search(jamendoId,requested,offset)}
+                jamendoResults=if(more)(jamendoResults+found).distinctBy{it.id}else found
+                jamendoOffset=offset;jamendoQuery=requested;jamendoMore=found.size==30
+                if(found.isEmpty())message="No more Jamendo tracks"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Jamendo unavailable"}
+            finally{busy=false}
+        }
+    }
+    fun saveJamendo(track:Song):Song {
+        val existing=songs.find{it.id==track.id}
+        val merged=existing?.let{track.copy(favorite=it.favorite,plays=it.plays,recent=it.recent,offlineUri=it.offlineUri,lyrics=track.lyrics.ifBlank{it.lyrics})}?:track
+        songs=(songs.filterNot{it.id==track.id}+merged);save();return merged
     }
     fun syncLibrary(){
         val client=desktop?:return
@@ -393,6 +419,18 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         1->{
                             item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Songs, albums, artists")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
                             item{OutlinedButton(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}}
+                            item{
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    Button(onClick={searchJamendo()},enabled=!busy){Text("Search Jamendo")}
+                                    TextButton(onClick={dialog="jamendo"}){Text("Configure")}
+                                }
+                            }
+                            if(jamendoResults.isNotEmpty()){
+                                item{Section("Jamendo · $jamendoQuery")}
+                                items(jamendoResults){track->SongRow(track,accent,onPlay={val local=saveJamendo(track);play(local,listOf(local))},onMenu={editSong=saveJamendo(track);dialog="song"})}
+                                if(jamendoMore)item{TextButton(onClick={searchJamendo(true)},enabled=!busy){Text("More results")}}
+                            }
+                            item{Section("From your library")}
                             val results=songs.filter{("${it.title} ${it.artist} ${it.album}").contains(search,true)}
                             if(results.isEmpty())item{Text("No matches in your library.",color=Soft)}
                             items(results){s->SongRow(s,accent,onPlay={play(s,results)},onMenu={editSong=s;dialog="song"})}
@@ -496,6 +534,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
             }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog=""}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
+            "jamendo"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect Jamendo")},text={Column{
+                Text("Enter your developer client ID. It stays in this session and is not included in library backups.")
+                OutlinedTextField(jamendoId,{jamendoId=it},label={Text("Client ID")},singleLine=true)
+                TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://developer.jamendo.com/")))}){Text("Get a Jamendo client ID")}
+            }},confirmButton={TextButton(enabled=jamendoId.matches(Regex("[A-Za-z0-9_-]{4,128}")),onClick={dialog="";searchJamendo()}){Text("Connect")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "catalog"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect music catalog")},text={Column{
                 Text("Enter a HTTPS JSON catalog from a provider that permits direct audio playback. Tracks are added to your library.")
                 OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("Catalog URL")},singleLine=true)
@@ -503,6 +546,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{
+                if(Catalog.https(s.sourceUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.sourceUrl)))}.onFailure{message="Cannot open source"}}){Text("Track source")}
+                if(Catalog.https(s.licenseUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.licenseUrl)))}.onFailure{message="Cannot open license"}}){Text("Track license")}
                 TextButton(onClick={update(s.copy(favorite=!s.favorite));dialog=""}){Text(if(s.favorite)"Remove favorite" else "Add favorite")}
                 TextButton(onClick={player?.addMediaItem(s.item());dialog=""},enabled=player!=null){Text("Add to queue")}
                 TextButton(onClick={lyricTarget=s.id;dialog="";lyricImporter.launch(arrayOf("*/*"))}){Text("Import lyrics")}

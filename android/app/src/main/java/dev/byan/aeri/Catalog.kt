@@ -29,7 +29,7 @@ object Catalog {
         }
         return out.toString("UTF-8")
     }
-    private fun <T> request(url: String, block: (HttpsURLConnection) -> T): T {
+    internal fun <T> request(url: String, block: (HttpsURLConnection) -> T): T {
         require(https(url)) { "HTTPS URL required" }
         val c = URL(url).openConnection() as HttpsURLConnection
         c.instanceFollowRedirects = false
@@ -70,12 +70,14 @@ object Catalog {
     }
     fun download(context: Context, song: Song): String {
         require(song.downloadable && https(song.uri)) { "This source does not allow offline downloads" }
+        val source=song.downloadUrl.ifBlank{song.uri}
+        require(https(source)) { "Invalid download URL" }
         val directory = File(context.filesDir, "offline").apply { mkdirs() }
         val name = MessageDigest.getInstance("SHA-256").digest(song.uri.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
         val final = File(directory, "$name.audio")
         val temp = File.createTempFile("partial-", ".audio", directory)
         try {
-            request(song.uri) { c ->
+            request(source) { c ->
                 require(c.contentType?.substringBefore(';')?.lowercase()?.startsWith("audio/") == true) { "Only direct audio files may be downloaded" }
                 require(c.contentLengthLong <= MAX_AUDIO) { "Audio file too large" }
                 c.inputStream.use { source -> temp.outputStream().use { output ->

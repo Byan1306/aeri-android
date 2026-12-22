@@ -34,3 +34,9 @@ Follow PC playback is an experimental LAN listening mode: each paired phone foll
 Development branch only. The original desktop app remains untouched. Full provider/account integration, native upstream Jam, Rust core integration, and physical-device testing are not yet complete. A distribution release must be built, tested and signed with a publisher-owned key; do not commit signing keys.
 
 Catalog tracks may alternatively supply `lyricsUrl` pointing to a permitted HTTPS text/LRC file; opening the Lyrics panel fetches it only if no local lyrics are present. Upstream desktop history exports (JSON lines) can be imported in Settings; matched tracks' counts and last-listened dates merge idempotently by maximum. The playback service applies the desktop listening threshold (at least half the track or four minutes, excluding tracks shorter than 30 seconds) independently of whether the UI is foregrounded. Queue and position are restored without autoplay. Phone-to-PC handoff is available only when the same matched track is already loaded on the desktop.
+
+## Optional Jamendo search
+
+The Search tab also supports the official Jamendo v3 read-only tracks API. Create an application at https://developer.jamendo.com/ and enter your client ID in the app (not in this public repository). It is held in memory. Search results use the stream URL, artist and track attribution, images, available lyrics and the track's license link. Downloads use the separate download URL **only** if the API explicitly allows them. Respect Jamendo's API terms and each track's license. This is an alternative catalog; it does not include the YouTube Music catalog or sync a YouTube account. Provider responses are tested with fixtures; live search needs a valid client ID. The app does not use the documentation's test-only ID for production.
+
+API references: https://developer.jamendo.com/v3.0/tracks and https://developer.jamendo.com/v3.0/authentication.
