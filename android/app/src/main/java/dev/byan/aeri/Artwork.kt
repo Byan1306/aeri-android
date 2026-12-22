@@ -7,7 +7,9 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 object Artwork {
-    private val cache=android.util.LruCache<String,Bitmap>(24)
+    private val cache=object:android.util.LruCache<String,Bitmap>(8*1024*1024){
+        override fun sizeOf(key:String,value:Bitmap):Int=value.allocationByteCount
+    }
     fun remote(address:String):Bitmap? {
         if(!Catalog.https(address))return null
         cache.get(address)?.let{return it}
@@ -25,7 +27,9 @@ object Artwork {
                 val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
                 BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
                 if(bounds.outWidth<=0||bounds.outHeight<=0||bounds.outWidth>16000||bounds.outHeight>16000)return null
-                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512)})
+                var sample=1
+                while(maxOf(bounds.outWidth,bounds.outHeight)/sample>512)sample*=2
+                val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})
                 if(bitmap!=null)cache.put(address,bitmap)
                 bitmap
             }finally{c.disconnect()}
