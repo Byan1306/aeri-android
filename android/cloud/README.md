@@ -3,7 +3,7 @@
 This stores only encrypted portable metadata (not audio), independently of the user's PC. Each library group uses a random 256-bit key generated on the first device. Keep this key private and backed up; it is not a password and the service cannot recover it. Share Jam room codes with friends, never the private library key. The AES-GCM format and separate derived bearer credential are identical in Android and the PC bridge. Updates require the current ETag; conflicting writes fail without blind overwrite. Deleting the cloud copy does not delete the local libraries.
 
 ## Suggested beta deployment: Cloudflare Workers
-The worker has a SQLite-backed Durable Object and the same protocol as the Python server. It is not yet deployed. In your own Cloudflare account, create a Workers project and deploy from this directory using Wrangler after login:
+The worker has a SQLite-backed Durable Object and the same protocol as the Python server. The publisher's beta instance at https://aeri-library-sync.oso36676.workers.dev is deployed and passed live ciphertext create/read/delete and two-client sync tests. In your own Cloudflare account, create a Workers project and deploy from this directory using Wrangler after login:
 ```sh
 npx wrangler login
 npx wrangler deploy
@@ -20,7 +20,7 @@ Run `python -m unittest -v` and `node --test worker.test.mjs`. Tests exercise au
 
 Start the paired PC bridge with `--cloud-url https://YOUR-SERVER` and enter the same private key when prompted. It synchronizes the portable PC library every two minutes; it is not a direct edit to the original YouTube Music account. On Android, enter the same address and key in Settings → Cloud library. The Android client stores its pairing encrypted with Android Keystore (device-only); Disconnect cloud removes the saved pairing. Turn on optional foreground auto-sync or tap Sync now. You can sync when the PC is offline, provided the server is reachable.
 
-The beta merges additions, playlist membership, favorites and maximum play totals. Removal/unlike propagation and playlist order reconciliation are not yet supported. Actual account login, music streaming and Jam use separate mechanisms.
+The current clients persist an encrypted last-confirmed baseline and use a three-way merge: song and playlist deletions, unlikes, renames and reorderings propagate after the first successful pairing. Independent additions survive; concurrent deletion wins and conflicting edits prefer the local device. Local-only audio files stay on their device. Use updated clients on every device; older builds use union-only merge and may resurrect removals. A deleted cloud backup can be recreated by any still-paired device; disconnect all devices first. Play totals use maximum, not event-level deduplication. Actual account login, music streaming and Jam use separate mechanisms.
 
 A manually triggered GitHub Actions deployment is also prepared: `Deploy encrypted cloud storage (manual)`. In your own GitHub repository, configure the environment `aeri-cloud` with scoped secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`; review Cloudflare limits and restrict the token to the necessary deployment permissions. Trigger the workflow only after authorizing hosting. Once deployed, configure the GitHub Actions repository variable `AERI_CLOUD_URL` with the service HTTPS URL and rebuild Android. The manual GitHub Actions workflow does not deploy on push; Cloudflare Workers Builds can be connected separately as follows.
 

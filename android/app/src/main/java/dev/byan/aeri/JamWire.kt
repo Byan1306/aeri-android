@@ -42,12 +42,12 @@ object JamWire {
         val position=value.getLong("pos");require(position in 0..86_400_000)
         val playing=value.getBoolean("playing")
         val age=(now+offset-value.optLong("ts",now+offset)).coerceIn(0,60000L)
-        return JamTick(id,(position+if(playing)age else 0).coerceAtMost(86_400_000),playing,elapsed)
+        return JamTick(id,NativeCore.tickPosition(position,playing,age),playing,elapsed)
     }
 }
 data class JamTick(val id:String,val position:Long,val playing:Boolean,val received:Long){
     fun target(now:Long=android.os.SystemClock.elapsedRealtime())=
-        (position+if(playing)(now-received).coerceIn(0,60000L)else 0).coerceAtMost(86_400_000)
+        NativeCore.tickPosition(position,playing,now-received)
 }
 data class JamRoom(val connected:Boolean=false,val you:String="",val host:String="",val members:List<String> = emptyList(),
                    val control:Boolean=false,val allowQueue:Boolean=false,val tracks:List<DesktopTrack> = emptyList(),

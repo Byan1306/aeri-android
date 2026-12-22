@@ -10,6 +10,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
+import os
+import tempfile
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 MAX = 700 * 1024
@@ -84,9 +87,49 @@ def merge(local,remote):
         playlists[r["id"]]=dict(p or r,tracks=list(dict.fromkeys((p["tracks"] if p else [])+tracks)))
     return {"version":1,"songs":list(songs.values()),"playlists":list(playlists.values())}
 
+def reconcile(base, local, remote):
+    """Three-way merge using URI identity. Deletion wins; independent additions survive."""
+    if base is None:
+        return merge(local,remote)
+    for lib in (base,local,remote):validate(lib)
+    b,l,r=({x["uri"]:x for x in lib["songs"]} for lib in (base,local,remote))
+    used={s["id"] for s in l.values()}
+    songs={}
+    for uri in dict.fromkeys([*l,*r]):
+        before,a,z=b.get(uri),l.get(uri),r.get(uri)
+        if before is not None and (a is None or z is None):continue
+        if a is None:
+            chosen=dict(z)
+            if chosen["id"] in used:chosen["id"]=str(uuid.uuid4())
+            used.add(chosen["id"])
+        elif z is None:chosen=dict(a)
+        else:
+            chosen=dict(a)
+            for field in set(a)|set(z):
+                if field in ("id","uri","offlineUri","plays","recent"):continue
+                if before is not None and a.get(field)==before.get(field):chosen[field]=z.get(field,a.get(field))
+            if before is None:chosen["favorite"]=bool(a.get("favorite") or z.get("favorite"))
+            chosen["plays"]=max(a.get("plays",0),z.get("plays",0))
+            chosen["recent"]=max(a.get("recent",0),z.get("recent",0))
+        chosen["offlineUri"]=""
+        songs[uri]=chosen
+    bl,ll,rl=({x["id"]:x for x in lib["playlists"]} for lib in (base,local,remote))
+    bi,li,ri=({x["id"]:x["uri"] for x in lib["songs"]} for lib in (base,local,remote))
+    playlists=[]
+    def uris(row,ids):return [ids[t] for t in (row or {}).get("tracks",[]) if t in ids]
+    for id in dict.fromkeys([*ll,*rl]):
+        before,a,z=bl.get(id),ll.get(id),rl.get(id)
+        if before is not None and (a is None or z is None):continue
+        bt,at,zt=uris(before,bi),uris(a,li),uris(z,ri)
+        excluded=set(bt)- (set(at)&set(zt)) if before is not None and a is not None and z is not None else set()
+        order=zt+at if before is not None and at==bt and z is not None else at+zt
+        name=z["name"] if a is None or z is not None and before is not None and a["name"]==before["name"] else a["name"]
+        playlists.append({"id":id,"name":name,"tracks":[songs[u]["id"] for u in dict.fromkeys(order) if u not in excluded and u in songs]})
+    return {"version":1,"songs":list(songs.values()),"playlists":playlists}
+
 def canonical(lib):
     return {"version":1,"songs":sorted(lib["songs"],key=lambda x:x["id"]),
-            "playlists":sorted([dict(p,tracks=sorted(set(p["tracks"]))) for p in lib["playlists"]],key=lambda x:x["id"])}
+            "playlists":sorted([dict(p,tracks=list(dict.fromkeys(p["tracks"]))) for p in lib["playlists"]],key=lambda x:x["id"])}
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*_args,**_kwargs):
@@ -121,10 +164,24 @@ class Client:
             remote=validate(json.loads(decrypt(self.key,blob)))
         else:raise RuntimeError("Cloud read rejected")
         local=store.get()
-        merged=merge(local["library"],remote)
+        baseline=store.path.with_name(store.path.name+".cloud-"+derive(self.key,self.url+"-baseline")[:32])
+        previous=None
+        if revision is not None and baseline.exists():
+            with baseline.open("rb") as f:previous=validate(json.loads(decrypt(self.key,f.read(MAX+33))))
+        merged=reconcile(previous,local["library"],remote)
         if status==404 or canonical(merged)!=canonical(remote):
             status,_,_=self.request("PUT",encrypt(self.key,json.dumps(merged,ensure_ascii=False,separators=(",",":")).encode()),revision)
             if status not in (200,201):
                 raise RuntimeError("Cloud write rejected; retry later")
         if merged!=local["library"] and store.put({"revision":local["revision"],"library":merged}) is None:
             raise RuntimeError("PC library changed during sync; retry later")
+        # Persist the confirmed portable snapshot only after local CAS has succeeded.
+        baseline.parent.mkdir(parents=True,exist_ok=True)
+        fd,temp=tempfile.mkstemp(prefix=".cloud-base-",dir=baseline.parent)
+        try:
+            with os.fdopen(fd,"wb") as f:
+                f.write(encrypt(self.key,json.dumps(merged,ensure_ascii=False,separators=(",",":")).encode()))
+                f.flush();os.fsync(f.fileno())
+            os.replace(temp,baseline)
+        finally:
+            if os.path.exists(temp):os.unlink(temp)

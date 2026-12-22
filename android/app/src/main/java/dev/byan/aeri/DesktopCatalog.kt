@@ -7,7 +7,7 @@ data class DesktopTrack(val id:String,val title:String,val artist:String,val dur
     val musicUrl:String get()="https://music.youtube.com/watch?v=$id"
 }
 object DesktopCatalog {
-    fun validId(id:String)=id.matches(Regex("[A-Za-z0-9_-]{11}"))
+    fun validId(id:String)=NativeCore.validVideoId(id)?:id.matches(Regex("[A-Za-z0-9_-]{11}"))
     fun parse(response:JSONObject):List<DesktopTrack> {
         val tracks=response.getJSONArray("tracks")
         require(tracks.length()<=30){"Invalid desktop catalog response"}

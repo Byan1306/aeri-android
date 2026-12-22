@@ -6,6 +6,20 @@ object NativeCore {
     val loaded:Boolean=runCatching{System.loadLibrary("aeri_core");true}.getOrDefault(false)
     @JvmStatic private external fun nativeCounts(heardMs:Long,lengthMs:Long):Boolean
     @JvmStatic private external fun nativeValidCode(packed:Long):Boolean
+    @JvmStatic private external fun nativeValidVideoId(lo:Long,hi:Int):Boolean
+    @JvmStatic private external fun nativeTickPosition(pos:Long,playing:Boolean,elapsed:Long):Long
+    fun validVideoId(id:String):Boolean? {
+        if(id.length!=11||id.any{it.code>127})return false
+        if(!loaded)return null
+        var lo=0L;var hi=0
+        id.forEachIndexed{i,c->if(i<8)lo=lo or (c.code.toLong() shl (i*8)) else hi=hi or (c.code shl ((i-8)*8))}
+        return runCatching{nativeValidVideoId(lo,hi)}.getOrNull()
+    }
+    fun tickPosition(pos:Long,playing:Boolean,elapsed:Long):Long =
+        if(loaded)runCatching{nativeTickPosition(pos,playing,elapsed)}.getOrElse{fallbackTick(pos,playing,elapsed)}
+        else fallbackTick(pos,playing,elapsed)
+    private fun fallbackTick(pos:Long,playing:Boolean,elapsed:Long)=
+        (pos.coerceIn(0,86_400_000)+(if(playing)elapsed.coerceIn(0,60_000) else 0)).coerceAtMost(86_400_000)
     fun counts(heardMs:Long,lengthMs:Long?):Boolean? =
         if(loaded)runCatching{nativeCounts(heardMs,lengthMs?:-1L)}.getOrNull()else null
     fun validCode(code:String):Boolean? {

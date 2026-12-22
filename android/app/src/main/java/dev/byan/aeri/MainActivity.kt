@@ -127,7 +127,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     val jamRoom by (jam?.room?:emptyJam).collectAsState()
     val cloudCredentials=remember{CloudCredentials(context)}
     val savedCloud=remember{runCatching{cloudCredentials.restore()}.getOrNull()}
-    var cloud by remember { mutableStateOf(savedCloud?.let{runCatching{CloudLibrary(it.address,it.key)}.getOrNull()}) }
+    var cloud by remember { mutableStateOf(savedCloud?.let{runCatching{CloudLibrary(it.address,it.key,context.filesDir)}.getOrNull()}) }
     var cloudAddress by remember { mutableStateOf(savedCloud?.address?:context.getString(dev.byan.aeri.R.string.cloud_server_url)) }
     var cloudKey by remember { mutableStateOf("") }
     var showCloudKey by remember { mutableStateOf(false) }
@@ -344,8 +344,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             val snapshot=LibrarySnapshot(songs,playlists)
             val result=withContext(Dispatchers.IO){client.sync(snapshot)}
             if(cloud!==client)return
-            val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),result)
+            val merged=CloudMerge.reconcile(PortableLibrary.decode(PortableLibrary.encode(snapshot.songs,snapshot.playlists)),LibrarySnapshot(songs,playlists),result)
             songs=merged.songs;playlists=merged.playlists;save()
+            withContext(Dispatchers.IO){client.confirm(result)}
             cloudStatus="Encrypted cloud library synced"
             if(notify)message=cloudStatus
         }catch(e:kotlinx.coroutines.CancellationException){throw e}
@@ -707,7 +708,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         Switch(checked=cloudAuto,onCheckedChange={cloudAuto=it;cloudCredentials.automatic(it)})
                                     }
                                     if(cloudStatus.isNotBlank())Text(cloudStatus,color=Soft)
-                                    TextButton(onClick={cloudAuto=false;cloud=null;cloudKey="";cloudStatus="";runCatching{cloudCredentials.clear()}.onFailure{message="Could not forget saved cloud pairing"}}){Text("Disconnect cloud")}
+                                    TextButton(onClick={cloudAuto=false;cloud?.forget();cloud=null;cloudKey="";cloudStatus="";runCatching{cloudCredentials.clear()}.onFailure{message="Could not forget saved cloud pairing"}}){Text("Disconnect cloud")}
                                     TextButton(onClick={dialog="deleteCloud"},enabled=!cloudBusy){Text("Delete encrypted cloud backup",color=MaterialTheme.colorScheme.error)}
                                 }
                             }
@@ -814,7 +815,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     message="Key copied; store it privately"
                 }){Text("Copy private key")}
             }},confirmButton={TextButton(onClick={
-                runCatching{CloudLibrary(cloudAddress,cloudKey).also{cloudCredentials.save(cloudAddress,cloudKey,false)}}.onSuccess{cloud=it;cloudKey="";showCloudKey=false;cloudStatus="Ready to sync";dialog=""}
+                runCatching{CloudLibrary(cloudAddress,cloudKey,context.filesDir).also{cloudCredentials.save(cloudAddress,cloudKey,false)}}.onSuccess{cloud=it;cloudKey="";showCloudKey=false;cloudStatus="Ready to sync";dialog=""}
                     .onFailure{message=it.message?:"Invalid cloud configuration"}
             }){Text("Connect")}},dismissButton={TextButton(onClick={dialog="";cloudKey="";showCloudKey=false}){Text("Cancel")}})
             "deleteCloud"->AlertDialog(onDismissRequest={dialog=""},title={Text("Delete cloud backup?")},text={Text("This deletes the encrypted copy from the server. Local libraries are kept.")},confirmButton={TextButton(onClick={

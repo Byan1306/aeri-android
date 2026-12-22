@@ -8,7 +8,7 @@ import javax.net.ssl.HttpsURLConnection
 
 /** An encrypted library group on an independently hosted HTTPS service.
  * A per-group random key stays on the paired devices; the server stores ciphertext. */
-class CloudLibrary(address:String,keyText:String) {
+class CloudLibrary(address:String,keyText:String,private val storage:java.io.File?=null) {
     private val key=CloudCipher.key(keyText)
     private val base=URI(address.trim().trimEnd('/')).also{
         require(it.scheme=="https"&&!it.host.isNullOrBlank()&&it.userInfo==null&&
@@ -17,6 +17,19 @@ class CloudLibrary(address:String,keyText:String) {
     private val id=CloudCipher.derive(key,"aeri-cloud-id-v1")
     private val token=CloudCipher.derive(key,"aeri-cloud-auth-v1")
     private val path="$base/v1/library/$id"
+    private val baseline=storage?.let{java.io.File(it,"cloud-base-"+CloudCipher.derive(key,base+"-baseline"))}
+    private fun previous():LibrarySnapshot?=baseline?.takeIf{it.isFile}?.let{
+        require(it.length()<=CloudCipher.MAX_PLAINTEXT+32){"Invalid sync baseline"}
+        PortableLibrary.decode(JSONObject(CloudCipher.decrypt(it.readBytes(),key).toString(Charsets.UTF_8)))
+    }
+    fun confirm(result:LibrarySnapshot){
+        val file=baseline?:return
+        val blob=CloudCipher.encrypt(PortableLibrary.encode(result.songs,result.playlists).toString().toByteArray(Charsets.UTF_8),key)
+        val atomic=android.util.AtomicFile(file)
+        val out=atomic.startWrite()
+        try{out.write(blob);atomic.finishWrite(out)}catch(e:Exception){atomic.failWrite(out);throw e}
+    }
+    fun forget(){baseline?.let{android.util.AtomicFile(it).delete()}}
     private data class Http(val status:Int,val data:ByteArray,val revision:String?)
     private fun request(body:ByteArray?=null,revision:String?=null,delete:Boolean=false):Http{
         val connection=URL(path).openConnection() as HttpsURLConnection
@@ -56,7 +69,7 @@ class CloudLibrary(address:String,keyText:String) {
     }
     fun sync(local:LibrarySnapshot):LibrarySnapshot{
         val remote=pull()
-        val merged=PortableLibrary.merge(local,remote.library)
+        val merged=CloudMerge.reconcile(if(remote.revision==null)null else previous(),local,remote.library)
         val json=PortableLibrary.encode(merged.songs,merged.playlists).toString()
         if(remote.raw!=null && equivalent(PortableLibrary.decode(JSONObject(json)),remote.library))return merged
         val response=request(CloudCipher.encrypt(json.toByteArray(Charsets.UTF_8),key),remote.revision)
@@ -66,12 +79,12 @@ class CloudLibrary(address:String,keyText:String) {
     }
     private fun equivalent(a:LibrarySnapshot,b:LibrarySnapshot):Boolean =
         a.songs.sortedBy{it.id}==b.songs.sortedBy{it.id} &&
-            a.playlists.map{it.copy(tracks=it.tracks.distinct().sorted())}.sortedBy{it.id}==
-            b.playlists.map{it.copy(tracks=it.tracks.distinct().sorted())}.sortedBy{it.id}
+            a.playlists.map{it.copy(tracks=it.tracks.distinct())}.sortedBy{it.id}==
+            b.playlists.map{it.copy(tracks=it.tracks.distinct())}.sortedBy{it.id}
     fun remove(){
         val remote=pull()
-        if(remote.revision==null)return
+        if(remote.revision==null){forget();return}
         val result=request(revision=remote.revision,delete=true)
-        require(result.status==204){"Cloud backup changed or could not be deleted"}
+        require(result.status==204){"Cloud backup changed or could not be deleted"};forget()
     }
 }

@@ -16,6 +16,9 @@ class JamInstrumentedTest {
         assertEquals(false,NativeCore.validCode("ABC23O"))
         assertEquals(true,NativeCore.counts(15000,30000))
         assertEquals(false,NativeCore.counts(14999,30000))
+        assertEquals(true,NativeCore.validVideoId("abcdefghijk"))
+        assertEquals(false,NativeCore.validVideoId("../invalid!"))
+        assertEquals(1500L,NativeCore.tickPosition(1000,true,500))
     }
     @Test fun validatesMetadataAndClock(){
         val state=JSONObject("""{"queue":[{"id":"abcdefghijk","title":"Fixture","artists":[{"name":"Artist"}]}],"vid":"abcdefghijk","pos":1000,"playing":true,"ts":5000}""")
