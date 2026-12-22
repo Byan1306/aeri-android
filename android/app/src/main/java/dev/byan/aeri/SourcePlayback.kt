@@ -11,22 +11,33 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import java.io.IOException
 
-/** A source selection replaces the queue with a single, session-only item. */
+/** Only opaque IDs and metadata are sent to the media session. A new
+ * selection discards obsolete tickets. Never persist endpoint credentials. */
 internal object SourcePlayback {
-    @Volatile var active: AeriSource.Ticket? = null
-    fun song(id: String?) = active?.song?.takeIf { it.id == id }
+    private const val LIMIT = 50
+    @Volatile private var tickets = emptyMap<String, AeriSource.Ticket>()
+
+    @Synchronized fun enqueue(ticket: AeriSource.Ticket, keep: Set<String> = emptySet()): Boolean {
+        val retained = tickets.filterKeys { it in keep }
+        if (retained.size >= LIMIT) return false
+        tickets = retained + (ticket.song.id to ticket)
+        return true
+    }
+    @Synchronized fun clear() { tickets = emptyMap() }
+    fun ticket(id: String) = tickets[id]
+    fun song(id: String?) = id?.let { tickets[it]?.song }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class AeriMediaSources(
     context: Context,
     private val upstream: DataSource.Factory = OkHttpDataSource.Factory(SourceHttp.client).setUserAgent(MusicSearch.USER_AGENT),
-    private val regular: MediaSource.Factory = DefaultMediaSourceFactory(context)
+    private val regular: MediaSource.Factory = DefaultMediaSourceFactory(context).setLoadErrorHandlingPolicy(MusicLoadPolicy())
 ) : MediaSource.Factory by regular {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val uri = mediaItem.localConfiguration?.uri
         if (uri?.scheme != "aerisource") return regular.createMediaSource(mediaItem)
-        val ticket = SourcePlayback.active?.takeIf {
+        val ticket = SourcePlayback.ticket(mediaItem.mediaId)?.takeIf {
             it.song.id == mediaItem.mediaId && it.song.uri == uri.toString()
         }
         val loader = ResolvingDataSource.Factory(upstream) { request ->
@@ -35,6 +46,23 @@ internal class AeriMediaSources(
             if (url == null || !SourceHttp.allowed(url)) throw IOException("Source unavailable")
             request.withUri(Uri.parse(url))
         }
-        return DefaultMediaSourceFactory(loader).createMediaSource(mediaItem)
+        return DefaultMediaSourceFactory(loader).setLoadErrorHandlingPolicy(MusicLoadPolicy()).createMediaSource(mediaItem)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class MusicLoadPolicy : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(4) {
+    override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val stop = androidx.media3.common.C.TIME_UNSET
+        if (super.getRetryDelayMsFor(info) == stop) return stop
+        val error = info.exception
+        val response = error as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+        if (response == null && error !is androidx.media3.datasource.HttpDataSource.HttpDataSourceException) {
+            return super.getRetryDelayMsFor(info)
+        }
+        val after = response?.headerFields?.entries?.firstOrNull {
+            it.key.equals("Retry-After", ignoreCase = true)
+        }?.value?.firstOrNull()
+        return retryDelay(info.errorCount, response?.responseCode, after) ?: stop
     }
 }

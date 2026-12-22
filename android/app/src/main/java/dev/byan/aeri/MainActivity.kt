@@ -969,11 +969,15 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
             }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken,desktopVpnAddress)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog="";syncStatus="";autoSync=false}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
-            "source"->SourceDialog(search,sourceAddress,{sourceAddress=it},{dialog=""}){ticket->
+            "source"->SourceDialog(search,sourceAddress,{sourceAddress=it},{dialog=""}){ticket,append->
                 dialog=""
                 if(player!=null && jam==null){
-                    SourcePlayback.active=ticket
-                    play(ticket.song,listOf(ticket.song))
+                    val add = append && player.mediaItemCount > 0
+                    val keep = if (add) List(player.mediaItemCount) { player.getMediaItemAt(it).mediaId }.toSet()
+                        else emptySet()
+                    if (!SourcePlayback.enqueue(ticket, keep)) message="Source queue is full"
+                    else if (add) player.addMediaItem(ticket.song.item())
+                    else play(ticket.song,listOf(ticket.song))
                 }else message="Leave Jam and reconnect to the player to use this source"
             }
             "youtube"->AlertDialog(onDismissRequest={dialog=""},title={Text("YouTube music videos")},text={Column{

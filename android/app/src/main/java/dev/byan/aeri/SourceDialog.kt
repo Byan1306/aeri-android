@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SourceDialog(
     query: String, address: String, saveAddress: (String) -> Unit,
-    close: () -> Unit, play: (AeriSource.Ticket) -> Unit
+    close: () -> Unit, play: (AeriSource.Ticket, Boolean) -> Unit
 ) {
     val client = remember { AeriSource() }
     val scope = rememberCoroutineScope()
@@ -51,8 +51,11 @@ internal fun SourceDialog(
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (status.isNotBlank()) Text(status)
                 results.forEach { hit ->
-                    TextButton(enabled = !loading, onClick = { runRequest { play(client.prepare(hit)) } }) {
+                    TextButton(enabled = !loading, onClick = { runRequest { play(client.prepare(hit), false) } }) {
                         Text("▶ ${hit.title} · ${hit.artist}")
+                    }
+                    TextButton(enabled = !loading, onClick = { runRequest { play(client.prepare(hit), true) } }) {
+                        Text("Add to queue")
                     }
                 }
             }

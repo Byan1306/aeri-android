@@ -60,9 +60,12 @@ class PlaybackService : MediaSessionService() {
     private fun persistQueue(p:ExoPlayer){
         lastQueuePersist=android.os.SystemClock.elapsedRealtime()
         // Keep the last restorable library queue during session-only playback.
-        if (p.currentMediaItem?.localConfiguration?.uri?.scheme == "aerisource") return
         val ids=org.json.JSONArray()
-        for(i in 0 until p.mediaItemCount)ids.put(p.getMediaItemAt(i).mediaId)
+        for (i in 0 until p.mediaItemCount) {
+            val item = p.getMediaItemAt(i)
+            if (item.localConfiguration?.uri?.scheme == "aerisource") return
+            ids.put(item.mediaId)
+        }
         getSharedPreferences("playback",MODE_PRIVATE).edit()
             .putString("queue",ids.toString()).putInt("index",p.currentMediaItemIndex)
             .putLong("position",p.currentPosition.coerceAtLeast(0)).putBoolean("shuffle",p.shuffleModeEnabled)
@@ -107,6 +110,7 @@ class PlaybackService : MediaSessionService() {
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
+            setPreloadConfiguration(ExoPlayer.PreloadConfiguration(5_000_000L))
         }
         engine=player
         restoreQueue(player)
@@ -207,7 +211,7 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacksAndMessages(null)
         equalizer?.release();equalizer=null
         session?.let{it.player.release();it.release()}
-        SourcePlayback.active=null
+        SourcePlayback.clear()
         engine=null;session=null
         super.onDestroy()
     }

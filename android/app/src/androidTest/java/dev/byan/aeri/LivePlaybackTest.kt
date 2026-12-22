@@ -47,7 +47,7 @@ class LivePlaybackTest {
         val context = runner.targetContext
         // https://commons.wikimedia.org/wiki/Special:Redirect/page/160946030
         val audio = "https://upload.wikimedia.org/wikipedia/commons/a/a5/F%C3%BCr-Elise-Audio-Sample-measures-1-4.ogg"
-        val ticket = runBlocking {
+        val (first, ticket) = runBlocking {
             val source = AeriSource(fetch = { request ->
                 when {
                     request.contains("/manifest.json") -> JSONObject("""{"id":"demo","resources":["search","stream"]}""")
@@ -56,15 +56,21 @@ class LivePlaybackTest {
                     else -> error("Unexpected request")
                 }
             })
-            source.prepare(source.search("https://example.org", "Für Elise").single())
+            val hit = source.search("https://example.org", "Für Elise").single()
+            source.prepare(hit) to source.prepare(hit)
         }
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         val controller = future.get(20, TimeUnit.SECONDS)
         val end = CountDownLatch(1)
         val started = CountDownLatch(1)
+        val advanced = CountDownLatch(1)
         val failure = AtomicReference<PlaybackException?>()
         val listener = object : Player.Listener {
+            override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && item?.mediaId == ticket.song.id)
+                    advanced.countDown()
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) started.countDown()
             }
@@ -78,15 +84,17 @@ class LivePlaybackTest {
         }
         try {
             runner.runOnMainSync {
-                SourcePlayback.active = ticket
+                check(SourcePlayback.enqueue(first))
+                check(SourcePlayback.enqueue(ticket, setOf(first.song.id)))
                 controller.addListener(listener)
-                controller.setMediaItem(ticket.song.item())
+                controller.setMediaItems(listOf(first.song.item(), ticket.song.item()))
                 controller.prepare()
                 controller.play()
             }
             assertTrue("Playback timed out", end.await(60,TimeUnit.SECONDS))
             failure.get()?.let { throw AssertionError("Media3 failed with ${it.errorCodeName}",it) }
             assertEquals(0L,started.count)
+            assertEquals("Expected automatic queue advance", 0L, advanced.count)
             runner.runOnMainSync {
                 assertEquals(ticket.song.id,controller.currentMediaItem?.mediaId)
                 assertTrue("Expected six seconds of audio", controller.currentPosition in 5700L..6500L)
@@ -98,7 +106,7 @@ class LivePlaybackTest {
                 controller.stop()
                 controller.clearMediaItems()
                 MediaController.releaseFuture(future)
-                SourcePlayback.active = null
+                SourcePlayback.clear()
             }
         }
     }

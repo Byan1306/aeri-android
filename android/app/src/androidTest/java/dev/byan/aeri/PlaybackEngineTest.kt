@@ -67,7 +67,7 @@ class PlaybackEngineTest {
                     })
                 })
                 val ticket=client.prepare(client.search("https://example.org","Aeri").single())
-                SourcePlayback.active=ticket
+                check(SourcePlayback.enqueue(ticket))
                 ticket.song
             } else MusicSearch.decode("test",false,data.toByteArray()).audio.single()
                 .copy(offlineUri=android.net.Uri.fromFile(file).toString())
@@ -96,7 +96,7 @@ class PlaybackEngineTest {
             }
         } finally {
             instrumentation.runOnMainSync {player?.release()}
-            SourcePlayback.active=null
+            SourcePlayback.clear()
             file.delete()
         }
     }
