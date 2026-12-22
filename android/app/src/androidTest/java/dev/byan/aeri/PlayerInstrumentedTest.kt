@@ -31,14 +31,28 @@ import java.util.concurrent.TimeUnit
 class PlayerInstrumentedTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    private fun capture(screen: String) {
+        val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
+        compose.waitForIdle()
+        val shot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        try {
+            File(output, "$screen.png").outputStream().use {
+                check(shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it))
+            }
+        } finally { shot.recycle() }
+    }
+
     @Test fun homeAndLibraryNavigation() {
-        compose.onNodeWithText("Listen your way").assertIsDisplayed()
+        compose.onNodeWithText("Import music").assertIsDisplayed()
+        capture("home")
         compose.onNodeWithText("Search").performClick()
         compose.onNodeWithText("Play link in Aeri").assertIsNotEnabled()
+        capture("search")
         compose.onNode(hasSetTextAction()).assertIsDisplayed().performTextInput("https://youtu.be/Abc123-_xyz")
         compose.onNodeWithText("Play link in Aeri").assertIsEnabled()
         compose.onNodeWithText("Library").performClick()
         compose.onNodeWithText("Your library").assertIsDisplayed()
+        capture("library")
     }
 
     @Test fun localAudioReachesReady() {

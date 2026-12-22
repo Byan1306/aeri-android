@@ -5,6 +5,12 @@ on:
     paths:
       - 'android/**'
       - 'src/audio/eq.rs'
+      - "src/preset.rs"
+      - "src/i18n.rs"
+      - "src/theme.rs"
+      - "assets/themes/**"
+      - "assets/fonts/**"
+      - "locales/**"
       - 'src/sources.rs'
       - 'src/transfer/mod.rs'
       - 'src/link.rs'
@@ -22,7 +28,7 @@ permissions:
 jobs:
   native-core:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -175,7 +181,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android-screens
-          path: android/home-api35.png
+          path: |
+            android/home-api35.png
+            android/app/build/outputs/connected_android_test_additional_output/**/*.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

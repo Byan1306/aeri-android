@@ -38,6 +38,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,10 +62,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-private val Night = Color(0xFF111018)
-private val Surface = Color(0xFF1E1B29)
-private val Violet = Color(0xFFD9C3FF)
-private val Soft = Color(0xFFAAA5BA)
 private fun time(ms:Long): String = "%d:%02d".format(ms.coerceAtLeast(0)/60000,ms.coerceAtLeast(0)/1000%60)
 
 class MainActivity : ComponentActivity() {
@@ -134,9 +133,20 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var cloudStatus by remember { mutableStateOf("") }
     val scope=rememberCoroutineScope()
     val prefs=remember { context.getSharedPreferences("appearance",0) }
-    var palette by remember { mutableIntStateOf(prefs.getInt("palette",0)) }
-    val accents=listOf(Violet,Color(0xFF9EE8C9),Color(0xFFFFC7A5),Color(0xFFAAD0FF))
-    val accent=accents[palette.coerceIn(0,accents.lastIndex)]
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].toLanguageTag()
+    val appearance = remember(locale) { DesktopAppearance(locale) }
+    var themeId by remember { mutableStateOf(prefs.getString("themeId", "aeri") ?: "aeri") }
+    val theme = remember(appearance, themeId) { appearance.selected(themeId) }
+    val typography = remember(theme) { desktopTypography(context.assets, theme.optString("font")) }
+    val icons = remember { FontFamily(Font("lucide.ttf",context.assets)) }
+    val accent = theme.color("accent", 0xffff3048)
+    val Night = theme.color("base", 0xff0c0a0e)
+    val Soft = theme.color("dim", 0xffb2acba)
+    val panelColor = theme.color("menu", 0xff26222a)
+    val mainText = theme.color("text", 0xfff2f0f5)
+    val cardRadius = theme.optDouble("radius",8.0).toFloat().dp
+    val navigation = listOf(appearance.label("settings-home","Home"),appearance.label("settings-search","Search"),
+        appearance.label("nav-library","Library"),appearance.label("settings-title","Settings"))
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableLongStateOf(0) }
     var duration by remember { mutableLongStateOf(0) }
@@ -539,11 +549,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     val snackbar=remember{SnackbarHostState()}
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     BackHandler(full||listId!=null){if(full)full=false else listId=null}
-    MaterialTheme(colorScheme=darkColorScheme(primary=accent,background=Night,surface=Surface,onSurface=Color.White,onBackground=Color.White,secondary=Soft)){
+    MaterialTheme(typography=typography,colorScheme=darkColorScheme(primary=accent,background=Night,surface=panelColor,onSurface=mainText,onBackground=mainText,secondary=Soft)){
         Scaffold(containerColor=Night,snackbarHost={SnackbarHost(snackbar)},bottomBar={
             if(!full) Column{
                 current?.let{s->
-                    Surface(color=Surface,shape=RoundedCornerShape(20.dp),modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).fillMaxWidth().clickable{full=true}){
+                    Surface(color=panelColor,shape=RoundedCornerShape(theme.optDouble("bar",18.0).toFloat().dp),modifier=Modifier.padding(horizontal=12.dp,vertical=6.dp).fillMaxWidth().clickable{full=true}){
                         Column{Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
                             Art(s,Modifier.size(50.dp),accent)
                             Column(Modifier.padding(start=12.dp).weight(1f)){Text(s.title,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis);Text(s.artist,color=Soft,fontSize=12.sp,maxLines=1)}
@@ -553,9 +563,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     }
                 }
                 NavigationBar(containerColor=Night){
-                    listOf("Home","Search","Library","Settings").forEachIndexed{i,label->
+                    navigation.forEachIndexed{i,label->
                         val icon=listOf(Icons.Outlined.Home,Icons.Outlined.Search,Icons.Outlined.LibraryMusic,Icons.Outlined.Settings)[i]
-                        NavigationBarItem(selected=tab==i,onClick={tab=i;listId=null},icon={Icon(icon,label)},label={Text(label)})
+                        NavigationBarItem(selected=tab==i,onClick={tab=i;listId=null},icon={
+                            val glyph=appearance.icon(i)
+                            if (glyph==null) Icon(icon,null)
+                            else Text(glyph,fontFamily=icons,fontSize=22.sp,modifier=Modifier.clearAndSetSemantics {})
+                        },label={Text(label,maxLines=1,overflow=TextOverflow.Ellipsis)})
                     }
                 }
             }
@@ -566,10 +580,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 Column(Modifier.fillMaxSize().padding(padding).background(Brush.verticalGradient(listOf(accent.copy(alpha=.21f),Night,Night))).statusBarsPadding().padding(20.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically){
                         IconButton(onClick={full=false}){Icon(Icons.Filled.KeyboardArrowDown,"Close player")}
-                        Text("NOW PLAYING",fontSize=11.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
+                        Text(appearance.label("ui-now-playing","Now playing"),fontSize=11.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
                         if(SourcePlayback.song(s.id)==null)IconButton(onClick={update(s.copy(favorite=!s.favorite))}){Icon(if(s.favorite)Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,"Favorite",tint=accent)}
                     }
-                    TabRow(selectedTabIndex=panel,containerColor=Color.Transparent){listOf("Cover","Lyrics","Queue").forEachIndexed{i,label->Tab(selected=panel==i,onClick={panel=i},text={Text(label)})}}
+                    TabRow(selectedTabIndex=panel,containerColor=Color.Transparent){listOf("Cover",appearance.label("settings-lyrics","Lyrics"),appearance.label("ui-up-next","Up next")).forEachIndexed{i,label->Tab(selected=panel==i,onClick={panel=i},text={Text(label)})}}
                     Box(Modifier.weight(1f).fillMaxWidth().padding(vertical=16.dp),contentAlignment=Alignment.Center){
                         when(panel){
                             0 -> Art(s,Modifier.fillMaxWidth().aspectRatio(1f),accent)
@@ -619,7 +633,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=24.dp,bottom=18.dp)){
                     item{
                         Row(verticalAlignment=Alignment.CenterVertically){
-                            Column(Modifier.weight(1f)){Text("aeri  /  mobile",color=accent,fontSize=12.sp,letterSpacing=2.sp,fontWeight=FontWeight.Bold);Text(when(tab){0->"Listen your way";1->"Search";2->listId?.let{id->playlists.find{it.id==id}?.name}?:"Your library";else->"Settings"},fontSize=32.sp,fontWeight=FontWeight.Bold)}
+                            Column(Modifier.weight(1f)){Text(when(tab){0->"Aeri";1->navigation[1];2->listId?.let{id->playlists.find{it.id==id}?.name}?:"Your library";else->navigation[3]},fontSize=32.sp,fontWeight=FontWeight.Bold)}
                             IconButton(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,"Import audio")}
                         }
                         if(connectionError)Text("Playback service could not connect",color=MaterialTheme.colorScheme.error)
@@ -627,9 +641,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     }
                     when(tab){
                         0->{
-                            item{Surface(color=Surface,shape=RoundedCornerShape(25.dp)){Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(accent.copy(alpha=.20f),Surface))).padding(22.dp)){Text("YOUR MUSIC",color=accent,fontSize=12.sp,letterSpacing=2.sp);Text("Make every listen yours.",fontSize=26.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(16.dp));Button(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,null);Spacer(Modifier.width(6.dp));Text("Import music")};TextButton(onClick={text="";url="";dialog="url"}){Text("Add an authorized audio URL")}}}}
+                            item{Surface(color=panelColor,shape=RoundedCornerShape(cardRadius)){Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(accent.copy(alpha=.20f),panelColor))).padding(22.dp)){Button(onClick={importer.launch(arrayOf("audio/*"))}){Icon(Icons.Filled.Add,null);Spacer(Modifier.width(6.dp));Text("Import music")};TextButton(onClick={text="";url="";dialog="url"}){Text("Add an authorized audio URL")}}}}
                             val recents=songs.filter{it.recent>0}.sortedByDescending{it.recent}
-                            item{Section("Recently played")}
+                            item{Section(appearance.label("ui-recently-played","Recently played"))}
                             if(recents.isEmpty())item{Text("Play a song to see it here.",color=Soft)} else items(recents.take(10)){s->SongRow(s,accent,onPlay={play(s,recents)},onMenu={editSong=s;dialog="song"})}
                             item{Section("Recommended from your library")}
                             val favoriteArtists=songs.filter{it.favorite||it.plays>0}.map{it.artist}.toSet()
@@ -669,7 +683,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             if(desktopResults.isNotEmpty()){
                                 item{Section("Aeri PC · $desktopQuery")}
                                 items(desktopResults){track->
-                                    Surface(color=Surface,shape=RoundedCornerShape(12.dp)){
+                                    Surface(color=panelColor,shape=RoundedCornerShape(12.dp)){
                                         Column(Modifier.fillMaxWidth().padding(12.dp)){
                                             Text(track.title,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                                             Text(track.artist,color=Soft,fontSize=13.sp)
@@ -696,7 +710,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 items(tracks){s->Row(verticalAlignment=Alignment.CenterVertically){SongRow(s,accent,Modifier.weight(1f),{play(s,tracks)},{editSong=s;dialog="song"});IconButton(onClick={playlists=playlists.map{if(it.id==selected.id)it.copy(tracks=it.tracks-s.id)else it};save()}){Icon(Icons.Filled.Close,"Remove track")}}}
                             }else{
                                 item{Row(verticalAlignment=Alignment.CenterVertically){Section("Playlists",Modifier.weight(1f));TextButton(onClick={text="";dialog="playlist"}){Text("+ New")}}}
-                                items(playlists){p->Surface(shape=RoundedCornerShape(14.dp),color=Surface,modifier=Modifier.fillMaxWidth().clickable{listId=p.id}){Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Filled.QueueMusic,null,tint=accent);Column(Modifier.padding(start=12.dp).weight(1f)){Text(p.name,fontWeight=FontWeight.Bold);Text("${p.tracks.size} tracks",color=Soft)};Icon(Icons.Filled.ChevronRight,null)}}}
+                                items(playlists){p->Surface(shape=RoundedCornerShape(14.dp),color=panelColor,modifier=Modifier.fillMaxWidth().clickable{listId=p.id}){Row(Modifier.padding(17.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Filled.QueueMusic,null,tint=accent);Column(Modifier.padding(start=12.dp).weight(1f)){Text(p.name,fontWeight=FontWeight.Bold);Text("${p.tracks.size} tracks",color=Soft)};Icon(Icons.Filled.ChevronRight,null)}}}
                                 item{Section("Favorites")}
                                 val fav=songs.filter{it.favorite};if(fav.isEmpty())item{Text("Your liked songs appear here.",color=Soft)}
                                 items(fav){s->SongRow(s,accent,onPlay={play(s,fav)},onMenu={editSong=s;dialog="song"})}
@@ -705,7 +719,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             }
                         }
                         else->{
-                            item{Section("Appearance");Text("Accent color",color=Soft);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){accents.forEachIndexed{i,c->Surface(color=c,shape=RoundedCornerShape(22.dp),modifier=Modifier.size(54.dp).clickable{palette=i;prefs.edit().putInt("palette",i).apply()}){Box(contentAlignment=Alignment.Center){if(palette==i)Icon(Icons.Filled.Check,null,tint=Night)}}}}}
+                            if (appearance.themes.isNotEmpty()) item {
+                                Section(appearance.label("settings-themes","Themes"))
+                                TextButton(onClick={dialog="themes"}){Text(theme.getString("name"))}
+                            }
                             item{
                                 Section("Music sources")
                                 Button(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}
@@ -879,6 +896,15 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "sleep"->AlertDialog(onDismissRequest={dialog=""},title={Text("Sleep timer")},text={Column{
                 listOf(0,15,30,60,120).forEach{minutes->TextButton(onClick={effect(SLEEP_COMMAND,Bundle().apply{putInt("minutes",minutes)}){sleepMinutes=minutes};dialog=""}){Text(if(minutes==0)"Disable" else "$minutes minutes")}}
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
+            "themes" -> AlertDialog(onDismissRequest={dialog=""},
+                title={Text(appearance.label("settings-themes","Themes"))},
+                text={LazyColumn { items(appearance.themes, key={it.getString("id")}) { row ->
+                    TextButton(onClick={
+                        themeId=row.getString("id")
+                        prefs.edit().putString("themeId",themeId).apply()
+                        dialog=""
+                    }) { Text(row.getString("name")) }
+                } }},confirmButton={TextButton(onClick={dialog=""}){Text(appearance.label("ui-close","Close"))}})
             "eq" -> {
                 var bands by remember { mutableStateOf(EqSettings.read(context).second) }
                 fun select(name: String, gains: FloatArray? = null) {
@@ -888,13 +914,18 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     }) { eqName = name }
                     dialog = ""
                 }
-                AlertDialog(onDismissRequest={dialog=""}, title={Text("Equalizer")}, text={
+                AlertDialog(onDismissRequest={dialog=""}, title={Text(appearance.label("settings-equalizer","Equalizer"))}, text={
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         val presets = if (NativeCore.loaded) EqSettings.presets else EqSettings.presets.take(4)
                         (listOf("off") + presets).chunked(2).forEach { row ->
                             Row { row.forEach { name ->
                                 TextButton(onClick={select(name)}, modifier=Modifier.weight(1f)) {
-                                    Text(name.replaceFirstChar { it.uppercase() })
+                                    val key = when(name){
+                                        "off" -> "ui-off"
+                                        "bass", "treble" -> "settings-eq-$name-boost"
+                                        else -> "settings-eq-"+name.replace(' ','-')
+                                    }
+                                    Text(appearance.label(key,name.replaceFirstChar { it.uppercase() }))
                                 }
                             } }
                         }
@@ -977,7 +1008,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
 @Composable private fun SongRow(song:Song,accent:Color,modifier:Modifier=Modifier,onPlay:()->Unit,onMenu:()->Unit){
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick=onPlay).padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
         Art(song,Modifier.size(54.dp),accent)
-        Column(Modifier.weight(1f).padding(start=12.dp)){Text(song.title,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis);Text(song.artist,color=Soft,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+        Column(Modifier.weight(1f).padding(start=12.dp)){Text(song.title,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis);Text(song.artist,color=MaterialTheme.colorScheme.secondary,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
         if(song.offlineUri.isNotBlank())Icon(Icons.Filled.CheckCircle,"Available offline",tint=accent,modifier=Modifier.size(17.dp))
         if(song.favorite)Icon(Icons.Filled.Favorite,"Favorite",tint=accent,modifier=Modifier.size(17.dp))
         if(SourcePlayback.song(song.id)==null)IconButton(onClick=onMenu){Icon(Icons.Filled.MoreVert,"Song options")}
@@ -986,7 +1017,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
 @Composable private fun Art(song:Song,modifier:Modifier,accent:Color){
     val context=LocalContext.current
     val image by produceState<android.graphics.Bitmap?>(null,song.uri,song.artwork){value=withContext(Dispatchers.IO){if(!song.uri.startsWith("content:"))Artwork.remote(song.artwork) else runCatching{val r=MediaMetadataRetriever();try{r.setDataSource(context,Uri.parse(song.uri));r.embeddedPicture?.let{bytes->val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds);val sample=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512);BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})}}finally{r.release()}}.getOrNull()}}
-    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(accent.copy(alpha=.55f),Color(0xFF3B2856),Night))),contentAlignment=Alignment.Center){
+    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(accent.copy(alpha=.55f),MaterialTheme.colorScheme.surface,MaterialTheme.colorScheme.background))),contentAlignment=Alignment.Center){
         if(image!=null)Image(image!!.asImageBitmap(),contentDescription="Album artwork",contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())else Icon(Icons.Filled.MusicNote,null,tint=accent,modifier=Modifier.fillMaxSize(.38f))
     }
 }
