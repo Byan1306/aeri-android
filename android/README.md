@@ -32,3 +32,5 @@ Follow PC playback is an experimental LAN listening mode: each paired phone foll
 ## Release status
 
 Development branch only. The original desktop app remains untouched. Full provider/account integration, native upstream Jam, Rust core integration, and physical-device testing are not yet complete. A distribution release must be built, tested and signed with a publisher-owned key; do not commit signing keys.
+
+Catalog tracks may alternatively supply `lyricsUrl` pointing to a permitted HTTPS text/LRC file; opening the Lyrics panel fetches it only if no local lyrics are present. Upstream desktop history exports (JSON lines) can be imported in Settings; matched tracks' counts and last-listened dates merge idempotently by maximum. The playback service applies the desktop listening threshold (at least half the track or four minutes, excluding tracks shorter than 30 seconds) independently of whether the UI is foregrounded. Queue and position are restored without autoplay. Phone-to-PC handoff is available only when the same matched track is already loaded on the desktop.

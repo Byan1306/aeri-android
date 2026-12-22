@@ -31,6 +31,17 @@ class CatalogInstrumentedTest {
         assertEquals(2,merged.songs.size)
         assertEquals(2,merged.playlists.single().tracks.size)
     }
+    @Test fun desktopHistoryImportsIdempotently(){
+        val t=Catalog.parse(json).single()
+        val history="""{"video_id":"abcdefghijk","started_ms":1234,"counted":true}
+{"video_id":"abcdefghijk","started_ms":5678,"counted":true}
+{"video_id":"unknown","started_ms":42,"counted":true}"""
+        val (first,ignored)=PortableLibrary.desktopHistory(history,listOf(t))
+        assertEquals(2,first.single().plays)
+        assertEquals(5678L,first.single().recent)
+        assertEquals(1,ignored)
+        assertEquals(first,PortableLibrary.desktopHistory(history,first).first)
+    }
     @Test fun desktopExportMatchesOnlyAuthorizedTracks(){
         val track=Catalog.parse(json).single()
         val exported=JSONObject("""{"name":"Desktop list","tracks":[{"videoId":"abcdefghijk"},{"videoId":"unavailable"}]}""")

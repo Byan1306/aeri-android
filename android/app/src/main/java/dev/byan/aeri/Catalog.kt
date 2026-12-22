@@ -60,8 +60,13 @@ object Catalog {
             val video = t.optString("videoId").takeIf { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.orEmpty()
             Song("catalog-$hash", title, t.optString("artist").take(512), uri,
                 t.optString("album").take(512), lyrics=lyrics, artwork=art,
-                downloadable=t.optBoolean("downloadAllowed", false), videoId=video)
+                downloadable=t.optBoolean("downloadAllowed", false), videoId=video,
+                lyricsUrl=t.optString("lyricsUrl").takeIf(::https).orEmpty())
         }.distinctBy { it.id }
+    }
+    fun lyrics(address:String):String = request(address){c->
+        require(c.contentType?.lowercase()?.let{it.startsWith("text/")||it.startsWith("application/octet-stream")}==true) { "Expected a lyrics text file" }
+        c.inputStream.use{readLimited(it,256000)}
     }
     fun download(context: Context, song: Song): String {
         require(song.downloadable && https(song.uri)) { "This source does not allow offline downloads" }

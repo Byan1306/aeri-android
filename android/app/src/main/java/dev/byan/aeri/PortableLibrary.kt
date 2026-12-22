@@ -49,6 +49,23 @@ object PortableLibrary {
         return LibrarySnapshot(byUri.values.toList(),lists.values.toList())
     }
 
+    /** Upstream history export is newline-delimited JSON. Merge totals idempotently rather than
+     * duplicating plays on repeated imports; never transfer account identifiers. */
+    fun desktopHistory(text:String,songs:List<Song>):Pair<List<Song>,Int>{
+        val known=songs.filter{it.videoId.isNotBlank()}.map{it.videoId}.toSet()
+        val counts=mutableMapOf<String,Int>()
+        val latest=mutableMapOf<String,Long>()
+        var ignored=0
+        for(line in text.lineSequence().filter{it.isNotBlank()}){
+            val obj=JSONObject(line)
+            val id=obj.optString("video_id")
+            if(id !in known){ignored++;continue}
+            if(obj.optBoolean("counted"))counts[id]=(counts[id]?:0)+1
+            latest[id]=maxOf(latest[id]?:0,obj.optLong("started_ms"))
+        }
+        return songs.map{s->if(s.videoId in latest)s.copy(plays=maxOf(s.plays,counts[s.videoId]?:0),recent=maxOf(s.recent,latest[s.videoId]?:0))else s} to ignored
+    }
+
     /** Imports metadata exported by the upstream desktop app, but only matches authorized audio already present. */
     fun desktopPlaylist(root: JSONObject, songs: List<Song>): Pair<Playlist,Int> {
         val rows=root.getJSONArray("tracks"); require(rows.length()<=5000)

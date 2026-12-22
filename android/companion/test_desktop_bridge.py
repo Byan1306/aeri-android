@@ -19,7 +19,7 @@ class HttpBridge(unittest.TestCase):
         import subprocess
         import tempfile
         import threading
-        from desktop_bridge import handler_factory
+        from desktop_bridge import handler_factory, LibraryStore
 
         class FakeDesktop:
             def state(self):
@@ -35,7 +35,7 @@ class HttpBridge(unittest.TestCase):
                 "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
                 "-keyout", key, "-out", cert], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             desktop = FakeDesktop()
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_factory(desktop, "test-token"))
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_factory(desktop, "test-token", LibraryStore(pathlib.Path(work) / "library.json")))
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(cert, key)
             server.socket = tls.wrap_socket(server.socket, server_side=True)
@@ -57,6 +57,12 @@ class HttpBridge(unittest.TestCase):
                 self.assertEqual(desktop.last,{"cmd":"seek","value":2})
                 self.assertEqual(request("POST","/command","test-token",'{"cmd":"enqueue"}')[0],400)
                 self.assertEqual(request("GET","/unknown","test-token")[0],404)
+                self.assertEqual(request("GET","/library")[0],401)
+                status, shared = request("GET","/library","test-token")
+                self.assertEqual(status,200)
+                shared["library"]["songs"].append({"uri":"https://example.org/music.mp3"})
+                self.assertEqual(request("POST","/library","test-token",json.dumps(shared))[0],200)
+                self.assertEqual(request("POST","/library","test-token",json.dumps(shared))[0],409)
             finally:
                 server.shutdown()
                 server.server_close()

@@ -32,6 +32,57 @@ class PlaybackService : MediaSessionService() {
     private var loopEnd:Long=-1
     private var loopMediaId:String?=null
     private var eqPreset="off"
+    private var statId:String?=null
+    private var statHeard=0L
+    private var statCounted=false
+    private var statPlaying=false
+    private var lastQueuePersist=0L
+    private var statClock=android.os.SystemClock.elapsedRealtime()
+    private val statsTask=object:Runnable{
+        override fun run(){
+            val p=engine?:return
+            collectHeard(p)
+            if(p.isPlaying&&android.os.SystemClock.elapsedRealtime()-lastQueuePersist>=10000L)persistQueue(p)
+            handler.postDelayed(this,1000)
+        }
+    }
+    private fun collectHeard(p:ExoPlayer){
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(statPlaying)statHeard+=(now-statClock).coerceIn(0L,5000L)
+        statClock=now
+        val id=statId?:return
+        val duration=p.duration.takeIf{it>0&&it!=C.TIME_UNSET}
+        if(!statCounted&&ListeningRules.counts(statHeard,duration)){
+            Library(this).recordPlay(id);statCounted=true
+        }
+    }
+    private fun persistQueue(p:ExoPlayer){
+        lastQueuePersist=android.os.SystemClock.elapsedRealtime()
+        val ids=org.json.JSONArray()
+        for(i in 0 until p.mediaItemCount)ids.put(p.getMediaItemAt(i).mediaId)
+        getSharedPreferences("playback",MODE_PRIVATE).edit()
+            .putString("queue",ids.toString()).putInt("index",p.currentMediaItemIndex)
+            .putLong("position",p.currentPosition.coerceAtLeast(0)).putBoolean("shuffle",p.shuffleModeEnabled)
+            .putInt("repeat",p.repeatMode).apply()
+    }
+    private fun restoreQueue(p:ExoPlayer){
+        runCatching{
+            val prefs=getSharedPreferences("playback",MODE_PRIVATE)
+            val ids=org.json.JSONArray(prefs.getString("queue","[]"))
+            val available=Library(this).songs().associateBy{it.id}
+            val oldIndex=prefs.getInt("index",0)
+            val oldId=ids.optString(oldIndex)
+            val tracks=List(ids.length()){available[ids.getString(it)]}.filterNotNull()
+            if(tracks.isNotEmpty()){
+                val index=tracks.indexOfFirst{it.id==oldId}.coerceAtLeast(0)
+                val pos=if(tracks[index].id==oldId)prefs.getLong("position",0L)else 0L
+                p.setMediaItems(tracks.map{it.item()},index,pos.coerceAtLeast(0L))
+                p.shuffleModeEnabled=prefs.getBoolean("shuffle",false)
+                p.repeatMode=prefs.getInt("repeat",0).coerceIn(0,2)
+                p.prepare()
+            }
+        }
+    }
     private val sleepTask=Runnable{engine?.pause()}
     private val loopTask=object:Runnable{
         override fun run(){
@@ -49,9 +100,15 @@ class PlaybackService : MediaSessionService() {
             setHandleAudioBecomingNoisy(true)
         }
         engine=player
+        restoreQueue(player)
+        statId=player.currentMediaItem?.mediaId
         player.addListener(object:Player.Listener{
+            override fun onIsPlayingChanged(isPlaying:Boolean){collectHeard(player);statPlaying=isPlaying;persistQueue(player)}
+            override fun onTimelineChanged(timeline:androidx.media3.common.Timeline,reason:Int){persistQueue(player)}
             override fun onAudioSessionIdChanged(audioSessionId:Int){applyEq(eqPreset)}
             override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int){
+                statId=mediaItem?.mediaId;statHeard=0;statCounted=false;statClock=android.os.SystemClock.elapsedRealtime()
+                persistQueue(player)
                 if(mediaItem?.mediaId!=loopMediaId){loopStart=-1;loopEnd=-1;loopMediaId=null;handler.removeCallbacks(loopTask)}
             }
         })
@@ -93,6 +150,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         session=MediaSession.Builder(this,player).setSessionActivity(intent).setCallback(callback).build()
+        handler.postDelayed(statsTask,1000)
     }
     private fun applyEq(preset:String):Boolean{
         equalizer?.release();equalizer=null
@@ -119,6 +177,7 @@ class PlaybackService : MediaSessionService() {
     }
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession?=session
     override fun onDestroy() {
+        engine?.let{collectHeard(it);persistQueue(it)}
         handler.removeCallbacksAndMessages(null)
         equalizer?.release();equalizer=null
         session?.let{it.player.release();it.release()}

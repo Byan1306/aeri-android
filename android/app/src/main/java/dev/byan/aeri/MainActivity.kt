@@ -118,7 +118,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var loopB by remember { mutableLongStateOf(-1) }
     var eqName by remember { mutableStateOf("off") }
     var sleepMinutes by remember { mutableIntStateOf(0) }
-    var lastCounted by remember { mutableStateOf<String?>(null) }
     val current=songs.find{it.id==currentId}
     LaunchedEffect(currentId){loopA=-1;loopB=-1}
     fun effect(command:String,args:Bundle,onSuccess:()->Unit){
@@ -189,12 +188,22 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         player?.addListener(listener);refresh()
         onDispose {player?.removeListener(listener)}
     }
-    LaunchedEffect(player, full, panel) { while(true){ if(player!=null){position=player.currentPosition.coerceAtLeast(0);duration=player.duration.takeUnless{it==C.TIME_UNSET}?.coerceAtLeast(0)?:0};delay(if(full && panel==1) 60L else 250L)} }
-    LaunchedEffect(currentId,playing) {
-        if(playing && currentId!=null && currentId!=lastCounted){
-            lastCounted=currentId
-            songs.find{it.id==currentId}?.let{update(it.copy(plays=it.plays+1,recent=System.currentTimeMillis()))}
+    LaunchedEffect(currentId,full,panel){
+        if(full&&panel==1){
+            val track=songs.find{it.id==currentId}
+            if(track!=null&&track.lyrics.isBlank()&&Catalog.https(track.lyricsUrl)){
+                try{
+                    val fetched=withContext(Dispatchers.IO){Catalog.lyrics(track.lyricsUrl)}
+                    songs.find{it.id==track.id}?.takeIf{it.lyrics.isBlank()}?.let{update(it.copy(lyrics=fetched))}
+                }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                catch(e:Exception){message=e.message?:"Provider lyrics unavailable"}
+            }
         }
+    }
+    LaunchedEffect(player, full, panel) { while(true){ if(player!=null){position=player.currentPosition.coerceAtLeast(0);duration=player.duration.takeUnless{it==C.TIME_UNSET}?.coerceAtLeast(0)?:0};delay(if(full && panel==1) 60L else 250L)} }
+    DisposableEffect(library){
+        val observer=library.observe{songs=library.songs();playlists=library.playlists()}
+        onDispose{library.unobserve(observer)}
     }
     val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){ uris ->
         if(uris.isNotEmpty())scope.launch{
@@ -215,6 +224,16 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 playlists=playlists+playlist;save();message="Imported ${playlist.tracks.size} matches · $missing without authorized audio"
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){message=e.message?:"Invalid desktop playlist"}
+        }
+    }
+    val desktopHistoryImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)scope.launch{
+            try{
+                val data=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{Catalog.readLimited(it)}?:error("Cannot open history")}
+                val (merged,ignored)=PortableLibrary.desktopHistory(data,songs)
+                songs=merged;save();message="History totals merged · $ignored unmatched rows"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Invalid desktop history"}
         }
     }
     val backupExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
@@ -403,6 +422,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 Text("Search and play tracks from a configured authorized HTTPS catalog.",color=Soft)
                                 Section("Portable library")
                                 TextButton(onClick={desktopPlaylistImporter.launch(arrayOf("application/json","text/plain"))}){Text("Import Aeri desktop playlist JSON")}
+                                TextButton(onClick={desktopHistoryImporter.launch(arrayOf("*/*"))}){Text("Import Aeri desktop history JSONL")}
                                 TextButton(onClick={backupExporter.launch("aeri-library.json")}){Text("Export portable library")}
                                 TextButton(onClick={backupImporter.launch(arrayOf("application/json","text/plain"))}){Text("Merge portable backup")}
                             }
@@ -434,6 +454,24 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         }
                                     }){Text("Continue this matched track on phone")}
                                     Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN listening together · matched authorized tracks only",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={followDesktop=it})}
+                                    if(matching!=null&&current?.id==matching.id&&player!=null)TextButton(onClick={
+                                        val client=desktop
+                                        val localPosition=position
+                                        val localPlaying=playing
+                                        scope.launch{
+                                            try{
+                                                if(client!=null){
+                                                    val fresh=withContext(Dispatchers.IO){client.state()}
+                                                    check(fresh.optString("id")==matching.videoId){"Desktop track changed"}
+                                                    withContext(Dispatchers.IO){
+                                                        client.command("seek",localPosition/1000.0)
+                                                        if(fresh.optBoolean("playing")!=localPlaying)client.command("toggle")
+                                                    }
+                                                    followDesktop=false;player.pause();message="Continued on PC"
+                                                }
+                                            }catch(e:Exception){message=e.message?:"Handoff failed"}
+                                        }
+                                    }){Text("Continue this track on PC")}
                                     if(followDesktop&&matching==null)Text("Waiting for a track available in your authorized catalog.",color=Soft)
                                     TextButton(onClick={followDesktop=false;desktop=null;desktopToken="";desktopState=null}){Text("Disconnect")}
                                 }

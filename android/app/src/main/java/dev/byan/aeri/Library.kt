@@ -14,15 +14,15 @@ import java.util.UUID
 data class Song(val id: String, val title: String, val artist: String, val uri: String,
                 val album: String = "", val favorite: Boolean = false, val lyrics: String = "",
                 val plays: Int = 0, val recent: Long = 0, val artwork: String = "",
-                val downloadable: Boolean = false, val offlineUri: String = "", val videoId: String = "") {
+                val downloadable: Boolean = false, val offlineUri: String = "", val videoId: String = "", val lyricsUrl: String = "") {
     fun item(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(offlineUri.ifBlank { uri })
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).apply { if (Catalog.https(artwork)) setArtworkUri(Uri.parse(artwork)) }.build()).build()
     fun json() = JSONObject().put("id",id).put("title",title).put("artist",artist)
-        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent).put("artwork",artwork).put("downloadable",downloadable).put("offlineUri",offlineUri).put("videoId",videoId)
+        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent).put("artwork",artwork).put("downloadable",downloadable).put("offlineUri",offlineUri).put("videoId",videoId).put("lyricsUrl",lyricsUrl)
     companion object {
         fun from(o: JSONObject) = Song(o.getString("id"),o.getString("title"),o.optString("artist"),
             o.getString("uri"),o.optString("album"),o.optBoolean("favorite"),o.optString("lyrics"),
-            o.optInt("plays"),o.optLong("recent"),o.optString("artwork"),o.optBoolean("downloadable"),o.optString("offlineUri"),o.optString("videoId"))
+            o.optInt("plays"),o.optLong("recent"),o.optString("artwork"),o.optBoolean("downloadable"),o.optString("offlineUri"),o.optString("videoId"),o.optString("lyricsUrl"))
     }
 }
 data class Playlist(val id: String, val name: String, val tracks: List<String>) {
@@ -34,6 +34,19 @@ class Library(private val context: Context) {
     fun songs():List<Song> = runCatching { val a=JSONArray(prefs.getString("songs","[]")); List(a.length()){ Song.from(a.getJSONObject(it)) } }.getOrDefault(emptyList())
     fun playlists():List<Playlist> = runCatching { val a=JSONArray(prefs.getString("playlists","[]")); List(a.length()){ Playlist.from(a.getJSONObject(it)) } }.getOrDefault(emptyList())
     fun save(songs:List<Song>,playlists:List<Playlist>) { prefs.edit().putString("songs",JSONArray(songs.map{it.json()}).toString()).putString("playlists",JSONArray(playlists.map{it.json()}).toString()).apply() }
+    fun recordPlay(id:String) {
+        val current=songs()
+        if(current.none{it.id==id})return
+        prefs.edit().putString("songs",JSONArray(current.map{
+            if(it.id==id)it.copy(plays=(it.plays.toLong()+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),recent=System.currentTimeMillis()).json()else it.json()
+        }).toString()).apply()
+    }
+    fun observe(callback:()->Unit):android.content.SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->if(key=="songs"||key=="playlists")callback()}
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+    fun unobserve(listener:android.content.SharedPreferences.OnSharedPreferenceChangeListener)=prefs.unregisterOnSharedPreferenceChangeListener(listener)
     fun file(uri: Uri): Song {
         val name = context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "Audio"
         val retriever = MediaMetadataRetriever()
