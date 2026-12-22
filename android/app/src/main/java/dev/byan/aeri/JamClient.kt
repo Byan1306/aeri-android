@@ -26,14 +26,23 @@ class JamClient(address:String,val code:String,name:String,create:Boolean) {
     private var bestRtt=Long.MAX_VALUE
     @Volatile private var lastRx=android.os.SystemClock.elapsedRealtime()
     @Volatile private var closed=false
-    private val socket:WebSocket
+    @Volatile private var socket:WebSocket?=null
+    private var retries=0
+    private var heartbeat:Job?=null
+    private var reconnect:Job?=null
+    private val encodedName=URLEncoder.encode(name.trim(),"UTF-8")
     init{
         require(JamWire.normalize(code)==code&&name.trim().length in 1..40){"Invalid Jam code or name"}
-        val url="$endpoint/jam/$code?create=${if(create)1 else 0}&name=${URLEncoder.encode(name.trim(),"UTF-8")}&v=1"
+        connect(create)
+    }
+    @Synchronized private fun connect(create:Boolean){
+        if(closed)return
+        val url="$endpoint/jam/$code?create=${if(create)1 else 0}&name=$encodedName&v=1"
         socket=client.newWebSocket(Request.Builder().url(url).build(),object:WebSocketListener(){
             override fun onOpen(webSocket:WebSocket,response:Response){
                 lastRx=android.os.SystemClock.elapsedRealtime()
-                scope.launch{
+                heartbeat?.cancel()
+                heartbeat=scope.launch{
                     while(isActive&&!closed){
                         delay(25000)
                         if(android.os.SystemClock.elapsedRealtime()-lastRx>60000){webSocket.cancel();break}
@@ -43,19 +52,26 @@ class JamClient(address:String,val code:String,name:String,create:Boolean) {
             }
             override fun onMessage(webSocket:WebSocket,text:String){
                 lastRx=android.os.SystemClock.elapsedRealtime()
-                if(closed||text=="pong"||text.length>256*1024)return
+                if(closed||socket!==webSocket||text=="pong"||text.length>256*1024)return
                 runCatching{receive(webSocket,JSONObject(text))}
             }
             override fun onFailure(webSocket:WebSocket,t:Throwable,response:Response?){
-                if(!closed)room.value=room.value.copy(connected=false,status="Jam connection lost. Rejoin to reconnect.")
-                scope.cancel()
+                disconnected(webSocket)
             }
             override fun onClosing(webSocket:WebSocket,code:Int,reason:String){webSocket.close(code,reason)}
             override fun onClosed(webSocket:WebSocket,code:Int,reason:String){
-                if(!closed)room.value=room.value.copy(connected=false,status="Jam disconnected")
-                scope.cancel()
+                disconnected(webSocket)
             }
         })
+    }
+    @Synchronized private fun disconnected(ws:WebSocket){
+        if(closed||socket!==ws)return
+        socket=null
+        heartbeat?.cancel()
+        room.value=room.value.copy(connected=false,status="Jam reconnecting")
+        if(retries>=6){room.value=room.value.copy(status="Jam disconnected. Rejoin to reconnect.");return}
+        val wait=(1000L shl retries++).coerceAtMost(30000L)
+        reconnect=scope.launch{delay(wait);connect(false)}
     }
     private fun members(value:JSONObject):List<String>{
         val a=value.optJSONArray("members")?:JSONArray()
@@ -65,6 +81,7 @@ class JamClient(address:String,val code:String,name:String,create:Boolean) {
         val old=room.value
         when(v.optString("t")){
             "welcome"->{
+                retries=0;bestRtt=Long.MAX_VALUE
                 offset=(v.optLong("now",System.currentTimeMillis())-System.currentTimeMillis()).coerceIn(-86_400_000L,86_400_000L)
                 val state=v.optJSONObject("state");val tick=v.optJSONObject("tick")
                 room.value=JamRoom(true,v.getString("you"),v.getString("host"),members(v),v.optBoolean("control"),v.optBoolean("queue",true),
@@ -83,12 +100,12 @@ class JamClient(address:String,val code:String,name:String,create:Boolean) {
             "error"->{
                 val reason=v.optString("code").take(40)
                 if(reason in listOf("rate","denied"))room.value=old.copy(status="Request refused: $reason")
-                else{room.value=old.copy(connected=false,status="Jam refused: $reason");ws.close(1000,"refused")}
+                else{room.value=old.copy(connected=false,status="Jam refused: $reason");closed=true;ws.close(1000,"refused");scope.cancel()}
             }
-            "ended"->{room.value=old.copy(connected=false,status="Host ended the Jam");ws.close(1000,"ended")}
+            "ended"->{room.value=old.copy(connected=false,status="Host ended the Jam");closed=true;ws.close(1000,"ended");scope.cancel()}
         }
     }
-    private fun send(v:JSONObject):Boolean=room.value.connected&&!closed&&socket.send(v.toString())
+    private fun send(v:JSONObject):Boolean=room.value.connected&&!closed&&(socket?.send(v.toString())==true)
     fun request(kind:String,value:Long?=null):Boolean{
         if(!room.value.control||kind !in listOf("toggle","skip","prev","seek","jump"))return false
         val cmd=JSONObject().put("k",kind)
@@ -110,11 +127,11 @@ class JamClient(address:String,val code:String,name:String,create:Boolean) {
             .put("by",JSONObject()).put("owner",JSONObject()).put("guest_waiting",5)
         send(message)
     }
-    fun close(end:Boolean=false){
+    @Synchronized fun close(end:Boolean=false){
         if(closed)return
         if(end&&room.value.isHost)send(JSONObject().put("t","end"))
         else if(room.value.connected)send(JSONObject().put("t","bye"))
-        closed=true;socket.close(1000,"leaving");scope.cancel()
+        closed=true;reconnect?.cancel();heartbeat?.cancel();socket?.close(1000,"leaving");scope.cancel()
     }
     companion object {
         private val client=OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS)
