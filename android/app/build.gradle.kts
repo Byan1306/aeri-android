@@ -24,7 +24,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        resValue("string", "cloud_server_url", providers.environmentVariable("AERI_CLOUD_URL").orElse("").get())
+        resValue("string", "cloud_server_url", providers.environmentVariable("AERI_CLOUD_URL").orNull?.takeIf { it.isNotBlank() } ?: "https://aeri-library-sync.oso36676.workers.dev")
     }
     if (hasReleaseKey) {
         signingConfigs {
