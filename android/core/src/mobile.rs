@@ -38,6 +38,7 @@ fn process(kind: i32, input: &[u8]) -> Option<Vec<u8>> {
             }
             json!({"tracks":tracks,"continuation":root["nextPageToken"].as_str()})
         }
+        3 => crate::playback::song_link(root["link"].as_str()?)?,
         _ => return None,
     };
     serde_json::to_vec(&result).ok()
