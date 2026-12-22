@@ -1,15 +1,27 @@
-# Android port — development branch only
+# Aeri Android development build
 
-This native Kotlin/Compose and Media3 companion is under development. It is not a release and is not yet feature-equivalent to the desktop app. It is derived from Aeri's project and distributed under the root GPL-3.0 license; keep original notices and the corresponding source. New mobile files are marked GPL-3.0-only.
+This Kotlin, Rust and Media3 port is under development on `android-port`. Preserve the upstream notices and corresponding source under the root GPL-3.0 license. See [playback parity](PLAYBACK_PARITY.md) for the desktop integration and [test evidence](DEVELOPMENT_STATUS.md) for release status.
 
-Build with JDK 17, Android SDK 35 and Gradle 8.13:
+## Build from the full checkout
+
+Use Linux x86_64, Rust with rustup, JDK 17, Gradle 8.13, Android SDK 35 and NDK 27.2.12479018. Start at the repository root.
+
 ```sh
-gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+cd android
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+bash scripts/build-native.sh
+gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-The app is intentionally provider-agnostic for the first implementation: import audio that you are permitted to play or use an authorized HTTPS audio URL. Local documents use Android's Storage Access Framework. Aeri's private service adapters, desktop integrations and phone-to-PC pairing require separate work; do not expose the original unauthenticated localhost remote port to the network. No service credentials are shipped.
+Building Gradle alone on a fresh checkout omits the native engine. The APK is in `app/build/outputs/apk/debug/`. The Actions artifact contains a debug-signed APK. Debug certificates can differ across runners. Back up your library before removing an existing installation.
 
-Not a production build. A release requires device and accessibility testing, media source authorization, security review, upstream license review, and end-to-end feature parity verification.
+## Play on the phone without a PC
+
+- **Search → Search open audio** searches Wikimedia Commons. Try Beethoven. Select a public-domain or CC0 recording to use the native player. Check its source and license in Song options.
+- **Search → Search an Aeri PC source** uses the same add-on protocol as the desktop app. Paste a trusted, authorized HTTPS manifest URL. Search by keywords or provide a title and artist for stricter matching. Select a result to play through Media3. The server must be reachable from the phone. Use **Forget address** to clear the dialog's saved address. The playing item can still renew its own stream for the current session. No add-on is preconfigured.
+- **Search → Play link in Aeri** accepts an eligible YouTube or YouTube Music song link, or a video ID. If an exact authorized library match exists, the native player uses it. Otherwise tap Play in the visible official player. No separate YouTube Music app or API key is required for pasted links. Android System WebView and internet access are required for the embed. Leaving it stops video playback.
+- **Search → Search YouTube videos** requires your own Data API key for that session. Results use the visible official player. Availability depends on the account, region, video and embedding permissions. This build does not extract YouTube audio or play embedded videos in the background.
+- **Home → Import music** uses Android's document picker. Direct audio links and catalogs should be permanent URLs you can store and sync. Use the add-on route for expiring credentials.
 
 Experimental PC control is available via the separately started [TLS bridge](companion/README.md). It uses the original desktop's remote commands, pairs with a certificate fingerprint and a per-process random token, and does not stream audio. The portable-library protocol below transfers metadata separately.
 
@@ -50,11 +62,11 @@ Configure one or both addresses of the same PC bridge: Wi-Fi LAN and a private V
 
 ## Original Rust desktop catalog bridge (optional)
 
-A matching fork desktop build can serve a bounded metadata-only search using its existing Aeri Rust search parser through the private, paired bridge. Android can open the returned track in the official YouTube Music app/browser or send it to Aeri's actual PC queue. It never exports credentials or media URLs. Both catalog flags must be opted into; review service authorization before enabling. See [desktop catalog setup](companion/README.md). Full standalone native YouTube Music streaming and account-level sync remain unimplemented. Jam protocol interoperability is described below.
+A matching fork desktop build can serve a bounded metadata-only search using its existing Aeri Rust search parser through the private, paired bridge. Use Play in Aeri for an authorized local match or the visible embedded player. The separate PC queue actions control desktop playback. It never exports credentials or media URLs. Both catalog flags must be opted into; review service authorization before enabling. See [desktop catalog setup](companion/README.md). Full standalone native YouTube Music streaming and account-level sync remain unimplemented. Jam protocol interoperability is described below.
 
 ## Cloud library, Jam and Rust extraction
 
 - Cloud library works with a separate ciphertext-only HTTPS storage service. A Python server and Cloudflare Worker deployment are in [cloud/](cloud/README.md). Generate one random private key for your own devices; share only Jam codes with friends. The beta default is https://aeri-library-sync.oso36676.workers.dev, overridable through `AERI_CLOUD_URL`. Live two-client tests covered addition, unlike and deletion; the merge uses encrypted per-device baselines. Android hardware testing is still required.
-- Jam uses Aeri's original v1 relay wire protocol. Create or join a room in Settings, share its six-character code, control guest permissions, and follow the host with locally available authorized tracks matched by video ID. Missing tracks pause playback; guests can request queue additions only if the host has the authorized audio. Foreground-only beta with manual reconnect; live original relay smoke tests passed host/guest join, control permissions, queue state, guest seek request, playback tick and room closure using synthetic metadata. Physical audio synchronization remains unverified. Use the original relay only if permitted, or deploy the upstream `server/` on infrastructure you control.
-- The small GPL Rust crate under `core/` extracts the original listening count, Jam code and video-ID validation, and bounded playback-clock calculations. The Android app calls it through JNI with Kotlin fallback in local developer builds; CI packages four Android ABIs using the NDK. This is not the complete original Rust streaming/account backend. No private media extraction or account secrets are included.
+- Jam uses Aeri's original v1 relay wire protocol. Create or join a room in Settings, share its six-character code, control guest permissions, and follow the host with locally available authorized tracks matched by video ID. Missing tracks pause playback; guests can request queue additions only if the host has the authorized audio. The foreground client retries a dropped connection up to six times and requests fresh state. Rejoin manually if retries run out. Earlier live original relay smoke tests passed host/guest join, control permissions, queue state, guest seek request, playback tick and room closure using synthetic metadata. Physical audio synchronization remains unverified. Use the original relay only if permitted, or deploy the upstream `server/` on infrastructure you control.
+- The Rust core reuses desktop add-on, link, expiry, history and matching code. It also handles Jam validation and clock calculations. Only a subset has a Kotlin fallback. Search, source resolution and native link parsing require JNI. CI packages four Android ABIs using the NDK. This is not the complete original Rust streaming/account backend. No account secrets are included.
 - Publisher-owned release signing is supported by `scripts/build-release.sh` (requires JDK, Gradle, SDK/NDK, Rust and private environment variables). `scripts/device-test.sh` runs Android instrumentation on an explicitly selected physical phone. No signing key or phone is available to the development environment; neither script constitutes a performed production release.
