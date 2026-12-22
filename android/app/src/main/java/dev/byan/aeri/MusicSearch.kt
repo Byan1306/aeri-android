@@ -63,8 +63,8 @@ internal object MusicSearch {
         return request.url(url.build()).build()
     }
 
-    private suspend fun fetch(request: Request): ByteArray = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(request)
+    internal suspend fun fetch(request: Request, transport: OkHttpClient = client): ByteArray = suspendCancellableCoroutine { continuation ->
+        val call = transport.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
