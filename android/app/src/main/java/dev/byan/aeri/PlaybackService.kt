@@ -1,32 +1,127 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package dev.byan.aeri
 
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import android.app.PendingIntent
-import android.content.Intent
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+
+const val SLEEP_COMMAND="dev.byan.aeri.SLEEP"
+const val LOOP_COMMAND="dev.byan.aeri.LOOP"
+const val EQ_COMMAND="dev.byan.aeri.EQ"
 
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var engine: ExoPlayer? = null
+    private var equalizer: Equalizer? = null
+    private val handler=Handler(Looper.getMainLooper())
+    private var loopStart:Long=-1
+    private var loopEnd:Long=-1
+    private var loopMediaId:String?=null
+    private var eqPreset="off"
+    private val sleepTask=Runnable{engine?.pause()}
+    private val loopTask=object:Runnable{
+        override fun run(){
+            val p=engine?:return
+            if(loopStart>=0 && loopEnd>loopStart && p.currentMediaItem?.mediaId==loopMediaId &&
+               p.isPlaying && p.currentPosition>=loopEnd) p.seekTo(loopStart)
+            if(loopStart>=0)handler.postDelayed(this,100)
+        }
+    }
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this).build().apply {
+        val player=ExoPlayer.Builder(this).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
         }
-        val intent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+        engine=player
+        player.addListener(object:Player.Listener{
+            override fun onAudioSessionIdChanged(audioSessionId:Int){applyEq(eqPreset)}
+            override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int){
+                if(mediaItem?.mediaId!=loopMediaId){loopStart=-1;loopEnd=-1;loopMediaId=null;handler.removeCallbacks(loopTask)}
+            }
+        })
+        val intent=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        session = MediaSession.Builder(this, player).setSessionActivity(intent).build()
+        val callback=object:MediaSession.Callback{
+            override fun onConnect(session:MediaSession,controller:MediaSession.ControllerInfo):MediaSession.ConnectionResult{
+                if(controller.packageName!=packageName)return super.onConnect(session,controller)
+                val commands=MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    .add(SessionCommand(SLEEP_COMMAND,Bundle.EMPTY))
+                    .add(SessionCommand(LOOP_COMMAND,Bundle.EMPTY))
+                    .add(SessionCommand(EQ_COMMAND,Bundle.EMPTY)).build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
+            }
+            override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):com.google.common.util.concurrent.ListenableFuture<SessionResult>{
+                val success=if(controller.packageName!=packageName)false else when(customCommand.customAction){
+                    SLEEP_COMMAND->{
+                        val minutes=args.getInt("minutes",-1)
+                        if(minutes !in 0..180)false else {
+                            handler.removeCallbacks(sleepTask)
+                            if(minutes>0)handler.postDelayed(sleepTask,minutes*60000L)
+                            true
+                        }
+                    }
+                    LOOP_COMMAND->{
+                        val start=args.getLong("start",-1);val end=args.getLong("end",-1)
+                        if(start==-1L&&end==-1L){loopStart=-1;loopEnd=-1;loopMediaId=null;handler.removeCallbacks(loopTask);true}
+                        else if(start>=0&&end-start>=500&&player.duration!=C.TIME_UNSET&&end<=player.duration&&player.currentMediaItem!=null){
+                            loopStart=start;loopEnd=end;loopMediaId=player.currentMediaItem?.mediaId;player.seekTo(start);handler.removeCallbacks(loopTask);handler.post(loopTask);true
+                        }else false
+                    }
+                    EQ_COMMAND->{
+                        val preset=args.getString("preset")?:"off"
+                        if(preset !in listOf("off","flat","bass","treble","vocal"))false else if(applyEq(preset)){eqPreset=preset;true}else false
+                    }
+                    else->false
+                }
+                return Futures.immediateFuture(SessionResult(if(success)SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            }
+        }
+        session=MediaSession.Builder(this,player).setSessionActivity(intent).setCallback(callback).build()
     }
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        session
+    private fun applyEq(preset:String):Boolean{
+        equalizer?.release();equalizer=null
+        if(preset=="off")return true
+        val id=engine?.audioSessionId?:return false
+        if(id==C.AUDIO_SESSION_ID_UNSET)return false
+        return runCatching{
+            val eq=Equalizer(0,id)
+            equalizer=eq
+            val limits=eq.bandLevelRange
+            for(i in 0 until eq.numberOfBands.toInt()){
+                val hz=eq.getCenterFreq(i.toShort())/1000
+                val gain=when(preset){
+                    "bass"->if(hz<250)500 else 0
+                    "treble"->if(hz>2500)400 else 0
+                    "vocal"->if(hz in 300..3000)350 else -100
+                    else->0
+                }
+                eq.setBandLevel(i.toShort(),gain.coerceIn(limits[0].toInt(),limits[1].toInt()).toShort())
+            }
+            eq.enabled=true
+            true
+        }.getOrElse{equalizer?.release();equalizer=null;false}
+    }
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession?=session
     override fun onDestroy() {
-        session?.let { it.player.release(); it.release() }
-        session = null
+        handler.removeCallbacksAndMessages(null)
+        equalizer?.release();equalizer=null
+        session?.let{it.player.release();it.release()}
+        engine=null;session=null
         super.onDestroy()
     }
 }

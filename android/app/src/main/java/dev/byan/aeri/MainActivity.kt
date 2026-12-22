@@ -111,8 +111,21 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var shuffle by remember { mutableStateOf(false) }
     var repeat by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var speed by remember { mutableFloatStateOf(1f) }
+    var loopA by remember { mutableLongStateOf(-1) }
+    var loopB by remember { mutableLongStateOf(-1) }
+    var eqName by remember { mutableStateOf("off") }
+    var sleepMinutes by remember { mutableIntStateOf(0) }
     var lastCounted by remember { mutableStateOf<String?>(null) }
     val current=songs.find{it.id==currentId}
+    LaunchedEffect(currentId){loopA=-1;loopB=-1}
+    fun effect(command:String,args:Bundle,onSuccess:()->Unit){
+        val p=player?:return
+        val future=p.sendCustomCommand(androidx.media3.session.SessionCommand(command,Bundle.EMPTY),args)
+        future.addListener({
+            runCatching{future.get()}.onSuccess{if(it.resultCode==androidx.media3.session.SessionResult.RESULT_SUCCESS)onSuccess() else message="Audio effect unavailable on this device"}
+                .onFailure{message="Playback service rejected the setting"}
+        },ContextCompat.getMainExecutor(context))
+    }
     fun save() = library.save(songs,playlists)
     fun update(s:Song) { songs=songs.map{if(it.id==s.id)s else it};save() }
     fun play(track:Song, from:List<Song> = songs){
@@ -239,6 +252,20 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         IconButton(onClick={player?.seekToNextMediaItem()}){Icon(Icons.Filled.SkipNext,"Next",Modifier.size(35.dp))}
                         IconButton(onClick={player?.repeatMode=(repeat+1)%3}){Icon(if(repeat==Player.REPEAT_MODE_ONE)Icons.Filled.RepeatOne else Icons.Filled.Repeat,"Repeat",tint=if(repeat==Player.REPEAT_MODE_OFF)Soft else accent)}
                     }
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
+                        TextButton(onClick={dialog="sleep"}){Text(if(sleepMinutes==0)"Sleep" else "Sleep · ${sleepMinutes}m")}
+                        TextButton(onClick={dialog="eq"}){Text("EQ · $eqName")}
+                        TextButton(onClick={
+                            when{
+                                loopA<0->loopA=position
+                                loopB<0->{
+                                    if(position-loopA<500){message="Choose B at least half a second after A"}
+                                    else{val chosen=position;effect(LOOP_COMMAND,Bundle().apply{putLong("start",loopA);putLong("end",chosen)}){loopB=chosen}}
+                                }
+                                else->effect(LOOP_COMMAND,Bundle().apply{putLong("start",-1);putLong("end",-1)}){loopA=-1;loopB=-1}
+                            }
+                        }){Text(if(loopA<0)"Set A" else if(loopB<0)"Set B" else "Clear A–B")}
+                    }
                     Row(verticalAlignment=Alignment.CenterVertically){Text("Speed ${"%.2f".format(speed)}×",color=Soft);Slider(value=speed.coerceIn(.5f,2f),onValueChange={player?.setPlaybackSpeed(it)},valueRange=.5f..2f,modifier=Modifier.weight(1f).padding(start=12.dp))}
                 }
             }else{
@@ -308,6 +335,12 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             }
         }
         when(dialog){
+            "sleep"->AlertDialog(onDismissRequest={dialog=""},title={Text("Sleep timer")},text={Column{
+                listOf(0,15,30,60,120).forEach{minutes->TextButton(onClick={effect(SLEEP_COMMAND,Bundle().apply{putInt("minutes",minutes)}){sleepMinutes=minutes};dialog=""}){Text(if(minutes==0)"Disable" else "$minutes minutes")}}
+            }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
+            "eq"->AlertDialog(onDismissRequest={dialog=""},title={Text("Equalizer")},text={Column{
+                listOf("off","flat","bass","treble","vocal").forEach{name->TextButton(onClick={effect(EQ_COMMAND,Bundle().apply{putString("preset",name)}){eqName=name};dialog=""}){Text(name.replaceFirstChar{it.uppercase()})}}
+            }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
             "pair"->AlertDialog(onDismissRequest={desktopToken="";dialog=""},title={Text("Pair desktop bridge")},text={Column{
                 Text("Enter the values shown on your PC. They are not saved.")
                 OutlinedTextField(desktopAddress,{desktopAddress=it},label={Text("HTTPS address")},singleLine=true)
