@@ -27,6 +27,24 @@ fn main() {
     let transfer = read("transfer/mod.rs");
     let link = read("link.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(
+        out.join("expires.rs"),
+        section(
+            &read("ytdlp.rs"),
+            "pub fn expires(url:",
+            "/// The videos in yt-dlp",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        out.join("counts.rs"),
+        section(
+            &read("history.rs"),
+            "pub fn counts(heard_ms:",
+            "/// A skip:",
+        ),
+    )
+    .unwrap();
     let mut code = String::from(section(&transfer, "pub(crate) fn norm(", "fn score("));
     for (start, end) in [
         ("// ---- what may be fetched", "/// What a name's addresses"),

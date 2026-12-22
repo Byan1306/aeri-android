@@ -210,6 +210,7 @@ fn rejects_ineligible_sources() {
     for data in [
         json!({"url":"https://example.org/a","encrypted":true}),
         json!({"url":"https://example.org/a","expiresAt":123}),
+        json!({"url":"https://example.org/a?expire=123"}),
         json!({"url":"https://example.org/a","error":"denied"}),
         json!({"url":"https://localhost/a"}),
         json!({"url":"https://169.254.1.1/a"}),

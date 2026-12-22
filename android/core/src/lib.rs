@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Small reusable subset of Aeri's original history.rs and jam.rs algorithms.
+//! Portable playback, source, search, history and Jam logic for Android.
 //! This is not the upstream streaming engine or account backend.
 
 pub mod music_search;
@@ -10,15 +10,7 @@ mod sources;
 
 use std::ffi::c_void;
 
-/// Original src/history.rs playback threshold.
-pub fn counts(heard_ms: u64, length_ms: Option<u64>) -> bool {
-    const MIN_LEN: u64 = 30_000;
-    const ENOUGH: u64 = 240_000;
-    match length_ms.filter(|&l| l > 0) {
-        Some(len) => len >= MIN_LEN && heard_ms >= (len / 2).min(ENOUGH),
-        None => heard_ms >= ENOUGH,
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/counts.rs"));
 
 /// Original Jam alphabet; packed ASCII avoids passing managed string pointers across JNI.
 pub const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";

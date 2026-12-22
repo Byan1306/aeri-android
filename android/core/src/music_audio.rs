@@ -19,14 +19,8 @@ pub struct Stream {
     pub bitrate: Option<u64>,
 }
 
-pub fn expires(url: &str) -> Option<u64> {
-    let url = url::Url::parse(url).ok()?;
-    url.query_pairs()
-        .find(|(k, _)| k == "expire")?
-        .1
-        .parse()
-        .ok()
-}
+// The portable parser only. No subprocess, account state or player requests.
+include!(concat!(env!("OUT_DIR"), "/expires.rs"));
 
 use serde_json::{json, Value};
 

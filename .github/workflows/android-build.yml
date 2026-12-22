@@ -7,6 +7,8 @@ on:
       - 'src/sources.rs'
       - 'src/transfer/mod.rs'
       - 'src/link.rs'
+      - 'src/history.rs'
+      - 'src/ytdlp.rs'
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
 permissions:
