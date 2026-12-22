@@ -10,6 +10,8 @@ class MusicEngineTest {
         val locale = Locale.forLanguageTag("es-CR")
         val query = "Música & 🎵"
         val youtube = MusicSearch.request(query,"test-only-key","page+x",locale)
+        assertEquals("true",youtube.url.queryParameter("videoEmbeddable"))
+        assertEquals("true",youtube.url.queryParameter("videoSyndicated"))
         assertEquals("CR",youtube.url.queryParameter("regionCode"))
         assertEquals("es",youtube.url.queryParameter("relevanceLanguage"))
         assertEquals(query,youtube.url.queryParameter("q"))

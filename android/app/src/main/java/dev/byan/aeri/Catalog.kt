@@ -51,7 +51,7 @@ object Catalog {
         return List(tracks.length()) { i ->
             val t = tracks.getJSONObject(i)
             val uri = t.getString("audioUrl")
-            require(https(uri)) { "Track ${i+1} has an invalid audio URL" }
+            require(VideoLink.direct(uri)) { "Track ${i+1} has an invalid audio URL" }
             val title = t.getString("title").trim()
             require(title.isNotEmpty() && title.length <= 512) { "Invalid track title" }
             val hash = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }

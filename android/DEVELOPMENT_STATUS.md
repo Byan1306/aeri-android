@@ -46,3 +46,5 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 
 - 70a5443 · Rust song links and exact ID routing. 03517d5 completed all 7 jobs with 20 instrumented tests, [APK](https://github.com/Byan1306/aeri-android/actions/runs/50982377196/artifacts/17514818105).
 - 🟢 Host core compiles selected original desktop source functions from the full checkout via core/build.rs. 22 locked tests passed, including 10 desktop tests, and strict Clippy passed. Retain src/sources.rs, src/transfer/mod.rs and src/link.rs when building. The script uses declaration markers and fails on missing boundaries. The Android source adapter and actual playback still need integration.
+
+- 5fd1daa · reuse of desktop Rust engine and fixtures. 🟡 Search now has Play link in Aeri. Pasted links and paired desktop rows prefer a local authorized video ID match. Otherwise use the official visible embed with the package Referer. Data API results request embeddable videos and play through the official UI. EmbeddedPlayerTest checks the request and WebView settings, not real provider playback. Test a permitted video on a phone before claiming playback parity.

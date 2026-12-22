@@ -51,6 +51,8 @@ internal object MusicSearch {
                 addQueryParameter("part","snippet")
                 addQueryParameter("type","video")
                 addQueryParameter("videoCategoryId","10")
+                addQueryParameter("videoEmbeddable","true")
+                addQueryParameter("videoSyndicated","true")
                 addQueryParameter("maxResults","20")
                 addQueryParameter("q",query)
                 if (locale.country.length == 2) addQueryParameter("regionCode",locale.country)

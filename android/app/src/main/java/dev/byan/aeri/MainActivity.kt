@@ -91,6 +91,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var panel by remember { mutableIntStateOf(0) }
     var listId by remember { mutableStateOf<String?>(null) }
     var online by remember { mutableStateOf<MusicSearch.Page?>(null) }
+    var embedded by remember { mutableStateOf<VideoLink?>(null) }
     var youtubeKey by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
     var dialog by remember { mutableStateOf("") }
@@ -403,6 +404,25 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         p.setMediaItems(tracks.map{it.item()},tracks.indexOfFirst{it.id==track.id},0)
         p.prepare();p.play()
     }
+    fun openVideo(link:VideoLink, preferLibrary:Boolean=true){
+        val controller=player
+        if(controller==null){message="Playback service is connecting";return}
+        if(jam!=null && !jamRoom.isHost){message="Leave Jam before starting separate playback";return}
+        val local=if(preferLibrary)link.authorized(songs) else null
+        followDesktop=false
+        if(local!=null){
+            controller.setMediaItem(local.item(),link.seconds*1000L)
+            controller.prepare()
+            controller.play()
+        }else{
+            if(android.webkit.WebView.getCurrentWebViewPackage()==null){
+                message="Android System WebView is unavailable";return
+            }
+            controller.pause()
+            embedded=link
+        }
+    }
+    LaunchedEffect(playing){if(playing)embedded=null}
     DisposableEffect(player) {
         fun refresh() {
             if(player!=null){
@@ -552,6 +572,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     BackHandler(full||listId!=null){if(full)full=false else listId=null}
     MaterialTheme(colorScheme=darkColorScheme(primary=accent,background=Night,surface=Surface,onSurface=Color.White,onBackground=Color.White,secondary=Soft)){
+        embedded?.let { link->EmbeddedPlayer(link){embedded=null} }
         Scaffold(containerColor=Night,snackbarHost={SnackbarHost(snackbar)},bottomBar={
             if(!full) Column{
                 current?.let{s->
@@ -652,15 +673,16 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             items(songs){s->SongRow(s,accent,onPlay={play(s)},onMenu={editSong=s;dialog="song"})}
                         }
                         1->{
-                            item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Songs, albums, artists")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
+                            item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Song, artist or YouTube link")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
                             item{
                                 Button(onClick={searchOnline(false)},enabled=!busy&&search.trim().length in 1..200){Text("Search open audio")}
                                 Text("Wikimedia Commons · CC0 and public domain · plays in Aeri",color=Soft,fontSize=12.sp)
-                                TextButton(onClick={
-                                    val link=Uri.parse("https://music.youtube.com/search").buildUpon().appendQueryParameter("q",search.trim()).build()
-                                    runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,link))}.onFailure{message="Cannot open YouTube Music"}
-                                },enabled=search.isNotBlank()){Text("Search in YouTube Music ↗")}
-                                TextButton(onClick={dialog="youtube"},enabled=!busy){Text("YouTube Data API search")}
+                                OutlinedButton(onClick={
+                                    val link=VideoLink.parse(search.trim())
+                                    if(link!=null)openVideo(link) else message="Paste a YouTube song link or video ID above"
+                                },enabled=search.isNotBlank()&&!busy){Text("Play link in Aeri")}
+                                Text("Paste a YouTube or YouTube Music link above. Videos play here while visible.",color=Soft,fontSize=12.sp)
+                                TextButton(onClick={dialog="youtube"},enabled=!busy){Text("Search YouTube videos")}
                             }
                             online?.let { page->
                                 item{Section((if(page.youtube)"YouTube" else "Wikimedia Commons")+" · "+page.query)}
@@ -668,10 +690,9 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                     val local=saveOnline(track);play(local,listOf(local))
                                 },onMenu={editSong=saveOnline(track);dialog="song"})}
                                 items(page.videos){video->
-                                    TextButton(onClick={
-                                        runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.youtube.com/watch?v="+video.id)))}
-                                            .onFailure{message="Cannot open YouTube"}
-                                    }){Text("${video.title} · ${video.artist} ↗")}
+                                    TextButton(onClick={openVideo(VideoLink(video.id),false)}){
+                                        Text("▶ ${video.title} · ${video.artist}")
+                                    }
                                 }
                                 if(page.next!=null)item{OutlinedButton(onClick={searchOnline(page.youtube,true)},enabled=!busy){Text("Next page")}}
                             }
@@ -686,7 +707,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 OutlinedButton(onClick={searchDesktop()},enabled=!busy&&search.isNotBlank()){
                                     Text("Search Aeri PC catalog")
                                 }
-                                Text("Results come from your paired desktop. Open on phone in YouTube Music or add to the PC queue.",color=Soft,fontSize=12.sp)
+                                Text("Results come from your paired desktop. Play here or add to the PC queue.",color=Soft,fontSize=12.sp)
                             }
                             if(desktopResults.isNotEmpty()){
                                 item{Section("Aeri PC · $desktopQuery")}
@@ -696,10 +717,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                             Text(track.title,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                                             Text(track.artist,color=Soft,fontSize=13.sp)
                                             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                                TextButton(onClick={
-                                                    runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(track.musicUrl)))}
-                                                        .onFailure{message="Cannot open YouTube Music"}
-                                                }){Text("Open on phone")}
+                                                TextButton(onClick={openVideo(VideoLink(track.id))}){Text("Play in Aeri")}
                                                 TextButton(onClick={queueDesktop(track)},enabled=desktop!=null){Text("Add to PC queue")}
                                             }
                                             TextButton(onClick={queueDesktop(track,true)},enabled=desktop!=null){Text("Play next on PC")}
@@ -921,7 +939,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken,desktopVpnAddress)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog="";syncStatus="";autoSync=false}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
             "youtube"->AlertDialog(onDismissRequest={dialog=""},title={Text("YouTube music videos")},text={Column{
-                Text("Use your YouTube Data API key for this session. Results open in YouTube. No key is needed for open audio.")
+                Text("Use your YouTube Data API key for this session. Play eligible videos inside Aeri. Pasting a link requires no API key.")
                 OutlinedTextField(youtubeKey,{youtubeKey=it.take(128)},singleLine=true,label={Text("API key")},
                     visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
             }},confirmButton={TextButton(enabled=search.trim().length in 1..200&&youtubeKey.trim().matches(Regex("[A-Za-z0-9_-]{10,128}")),onClick={dialog="";searchOnline(true)}){Text("Search")}},
@@ -935,7 +953,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 Text("Enter a HTTPS JSON catalog from a provider that permits direct audio playback. Tracks are added to your library.")
                 OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("Catalog URL")},singleLine=true)
             }},confirmButton={TextButton(enabled=Catalog.https(catalogUrl.trim())&&!busy,onClick={dialog="";loadCatalog()}){Text("Load catalog")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
-            "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
+            "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&VideoLink.direct(url.trim()),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{
                 if(jamRoom.connected&&!jamRoom.isHost&&jamRoom.allowQueue&&DesktopCatalog.validId(s.videoId)){
