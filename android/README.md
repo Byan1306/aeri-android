@@ -43,3 +43,7 @@ API references: https://developer.jamendo.com/v3.0/tracks and https://developer.
 
 ## Publisher signing (not a published release)
 Android release signing is configured when all four environment variables are provided on the publisher's private build machine: `AERI_KEYSTORE` (absolute keystore path), `AERI_STORE_PASSWORD`, `AERI_KEY_ALIAS`, and `AERI_KEY_PASSWORD`. Do not commit the keystore or secrets; keep a secure backup. Create the keystore in Android Studio on your own machine. With those variables set privately, run `gradle :app:assembleRelease :app:bundleRelease` and verify the result with Android SDK `apksigner verify --verbose`. Builds without those variables remain unsigned release builds; debug APKs are signed by the standard development key only. See https://developer.android.com/build/building-cmdline for signing instructions. Do not publish this development branch as a final release.
+
+## Local + online private sync
+
+Configure one or both addresses of the same PC bridge: Wi-Fi LAN and a private VPN across the internet. The app can use the other address when one is unreachable, with both listeners sharing the same paired TLS identity and portable library. The user can enable a one-minute auto-merge while Android is foregrounded; music on the phone remains independent. See [companion setup](companion/README.md). This is private remote access, not a hosted cloud service: the PC must be running, and the user must configure a VPN on both devices.

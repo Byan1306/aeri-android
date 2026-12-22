@@ -16,6 +16,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,6 +46,9 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -97,6 +102,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var desktopError by remember { mutableStateOf("") }
     var followDesktop by remember { mutableStateOf(false) }
     var desktopAddress by remember { mutableStateOf("") }
+    var desktopVpnAddress by remember { mutableStateOf("") }
+    var desktopRoute by remember { mutableStateOf("") }
+    var autoSync by remember { mutableStateOf(false) }
+    var syncStatus by remember { mutableStateOf("") }
+    val lifecycleOwner=LocalLifecycleOwner.current
     var desktopFingerprint by remember { mutableStateOf("") }
     var desktopToken by remember { mutableStateOf("") }
     var catalogUrl by remember { mutableStateOf("") }
@@ -170,24 +180,32 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         val merged=existing?.let{track.copy(favorite=it.favorite,plays=it.plays,recent=it.recent,offlineUri=it.offlineUri,lyrics=track.lyrics.ifBlank{it.lyrics})}?:track
         songs=(songs.filterNot{it.id==track.id}+merged);save();return merged
     }
-    fun syncLibrary(){
+    suspend fun syncLibrary(notify:Boolean=true){
         val client=desktop?:return
         if(syncBusy)return
-        scope.launch{
-            syncBusy=true
-            try{
-                val remote=withContext(Dispatchers.IO){client.library()}
-                val revision=remote.getInt("revision")
-                val snapshot=PortableLibrary.merge(LibrarySnapshot(songs,playlists),PortableLibrary.decode(remote.getJSONObject("library")))
-                withContext(Dispatchers.IO){client.saveLibrary(revision,PortableLibrary.encode(snapshot.songs,snapshot.playlists))}
-                // Merge again to preserve any changes made while the request was in flight.
-                val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),snapshot)
-                songs=merged.songs;playlists=merged.playlists;save()
-                message="Portable library synced to PC bridge"
-            }catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(e:Exception){message=e.message?:"Library sync failed"}
-            finally{syncBusy=false}
+        syncBusy=true
+        try{
+            val remote=withContext(Dispatchers.IO){client.library()}
+            if(desktop!==client)return
+            val revision=remote.getInt("revision")
+            val remoteLibrary=remote.getJSONObject("library")
+            val snapshot=PortableLibrary.merge(LibrarySnapshot(songs,playlists),PortableLibrary.decode(remoteLibrary))
+            val outgoing=PortableLibrary.encode(snapshot.songs,snapshot.playlists)
+            if(outgoing.toString()!=remoteLibrary.toString()){
+                withContext(Dispatchers.IO){client.saveLibrary(revision,outgoing)}
+            }
+            if(desktop!==client)return
+            // Preserve changes made while the network request was running.
+            val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),snapshot)
+            songs=merged.songs;playlists=merged.playlists;save()
+            desktopRoute=client.activeRoute
+            syncStatus="Synced · "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+            if(notify)message="Portable library synced to PC bridge"
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){
+            if(desktop===client){syncStatus=e.message?:"Library sync failed";if(notify)message=syncStatus}
         }
+        finally{syncBusy=false}
     }
     fun play(track:Song, from:List<Song> = songs){
         val p=player?:return
@@ -288,14 +306,27 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             if(content!=null)songs.find{it.id==target}?.let{update(it.copy(lyrics=content))} else message="Could not open lyrics"
         }}
     }
-    LaunchedEffect(desktop){
+    LaunchedEffect(desktop,lifecycleOwner){
         val client=desktop
         desktopState=null
-        if(client!=null)while(true){
-            try{desktopState=withContext(Dispatchers.IO){client.state()};desktopError=""}
-            catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(e:Exception){desktopError=e.message?:"Desktop disconnected";desktopState=null}
-            delay(2000)
+        desktopRoute=""
+        if(client!=null)lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            try{
+                while(true){
+                    try{desktopState=withContext(Dispatchers.IO){client.state()};desktopError=""}
+                    catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:Exception){desktopError=e.message?:"Desktop disconnected";desktopState=null}
+                    desktopRoute=client.activeRoute
+                    delay(if(desktopState==null)5000 else 2000)
+                }
+            }finally{
+                if(followDesktop)runCatching{player?.pause()}
+            }
+        }
+    }
+    LaunchedEffect(desktop,autoSync,lifecycleOwner){
+        if(desktop!=null&&autoSync)lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){syncLibrary(false);delay(60000L)}
         }
     }
     LaunchedEffect(desktopState,followDesktop,player,songs){
@@ -468,16 +499,22 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             items(songs.filter{it.plays>0}.sortedByDescending{it.plays}.take(10)){s->Row{Text(s.title,Modifier.weight(1f),maxLines=1);Text("${s.plays} plays",color=Soft)}}
                             item{
                                 Section("Desktop connection")
-                                if(desktop==null){Text("Control your paired PC over its local TLS bridge.",color=Soft);Button(onClick={dialog="pair"}){Text("Pair desktop")}}
+                                if(desktop==null){Text("Pair your PC over Wi-Fi or a private VPN when away.",color=Soft);Button(onClick={dialog="pair"}){Text("Pair desktop")}}
                                 else{
                                     Text(desktopState?.optString("title")?.ifBlank{"Nothing playing"}?:desktopError.ifBlank{"Connecting…"},fontWeight=FontWeight.Bold)
                                     Text(desktopState?.optString("artist")?:"",color=Soft)
+                                    Text(desktopRoute.ifBlank{"No reachable route"},color=accent,fontWeight=FontWeight.Medium)
                                     if(desktopState!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                         IconButton(onClick={desktopCommand("prev")}){Icon(Icons.Filled.SkipPrevious,"Desktop previous")}
                                         IconButton(onClick={desktopCommand("toggle")}){Icon(if(desktopState?.optBoolean("playing")==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Desktop play or pause")}
                                         IconButton(onClick={desktopCommand("next")}){Icon(Icons.Filled.SkipNext,"Desktop next")}
                                     }
-                                    Button(onClick={syncLibrary()},enabled=!syncBusy){Text(if(syncBusy)"Syncing…" else "Sync portable library")}
+                                    Button(onClick={scope.launch{syncLibrary()}},enabled=!syncBusy){Text(if(syncBusy)"Syncing…" else "Sync portable library")}
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){Text("Automatic library sync");Text("Every minute while this app is open",color=Soft,fontSize=12.sp)}
+                                        Switch(checked=autoSync,onCheckedChange={autoSync=it})
+                                    }
+                                    if(syncStatus.isNotBlank())Text(syncStatus,color=Soft)
                                     Text("Merges authorized HTTPS tracks, favorites and playlists with the PC bridge. Does not edit the desktop YouTube account.",color=Soft)
                                     val matching=songs.find{it.videoId.isNotBlank() && it.videoId==desktopState?.optString("id")}
                                     if(matching!=null && player!=null)TextButton(onClick={
@@ -491,7 +528,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                             }catch(e:Exception){message=e.message?:"Handoff failed"}
                                         }
                                     }){Text("Continue this matched track on phone")}
-                                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN listening together · matched authorized tracks only",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={followDesktop=it})}
+                                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN or private VPN · matched tracks, while app is open",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={followDesktop=it})}
                                     if(matching!=null&&current?.id==matching.id&&player!=null)TextButton(onClick={
                                         val client=desktop
                                         val localPosition=position
@@ -511,7 +548,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         }
                                     }){Text("Continue this track on PC")}
                                     if(followDesktop&&matching==null)Text("Waiting for a track available in your authorized catalog.",color=Soft)
-                                    TextButton(onClick={followDesktop=false;desktop=null;desktopToken="";desktopState=null}){Text("Disconnect")}
+                                    TextButton(onClick={followDesktop=false;autoSync=false;desktop=null;desktopToken="";desktopState=null;syncStatus="";desktopRoute=""}){Text("Disconnect")}
                                 }
                             }
                             item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("Authorized catalogs and local files. Desktop control and portable-library sync use the paired bridge; account-level synchronization is not included.",color=Soft)}
@@ -527,12 +564,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "eq"->AlertDialog(onDismissRequest={dialog=""},title={Text("Equalizer")},text={Column{
                 listOf("off","flat","bass","treble","vocal").forEach{name->TextButton(onClick={effect(EQ_COMMAND,Bundle().apply{putString("preset",name)}){eqName=name};dialog=""}){Text(name.replaceFirstChar{it.uppercase()})}}
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
-            "pair"->AlertDialog(onDismissRequest={desktopToken="";dialog=""},title={Text("Pair desktop bridge")},text={Column{
-                Text("Enter the values shown on your PC. They are not saved.")
-                OutlinedTextField(desktopAddress,{desktopAddress=it},label={Text("HTTPS address")},singleLine=true)
+            "pair"->AlertDialog(onDismissRequest={desktopToken="";dialog=""},title={Text("Pair desktop bridge")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+                Text("Enter one or both private addresses printed on your PC. For online access, connect both devices to the same private VPN. No port forwarding.")
+                OutlinedTextField(desktopAddress,{desktopAddress=it},label={Text("LAN HTTPS address (optional)")},singleLine=true)
+                OutlinedTextField(desktopVpnAddress,{desktopVpnAddress=it},label={Text("VPN HTTPS address (optional)")},singleLine=true)
                 OutlinedTextField(desktopFingerprint,{desktopFingerprint=it},label={Text("Certificate fingerprint")},singleLine=true)
                 OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-            }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog=""}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
+            }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken,desktopVpnAddress)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog="";syncStatus="";autoSync=false}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
             "jamendo"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect Jamendo")},text={Column{
                 Text("Enter your developer client ID. It stays in this session and is not included in library backups.")

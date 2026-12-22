@@ -12,14 +12,17 @@ import javax.net.ssl.X509TrustManager
 
 /** Pairs to a TLS bridge by its explicitly supplied certificate hash.
  * The secret and the pin are held in memory and discarded on disconnect. */
-class DesktopClient(address:String, fingerprint:String, private val token:String) {
-    private val base = URL(address.trim().trimEnd('/'))
+class DesktopClient(address:String, fingerprint:String, private val token:String, vpnAddress:String="") {
+    private val endpoints=BridgeEndpoint.configured(address,vpnAddress)
+    @Volatile private var activeIndex=0
+    @Volatile private var connected=false
+    @Volatile private var lastPreferredProbe=0L
+    val activeRoute:String get()=if(connected)endpoints[activeIndex].kind else ""
+    private class HttpFailure(status:Int):java.io.IOException("Desktop rejected the request ($status)")
     private val expected = fingerprint.replace(":","").trim().lowercase().also {
         require(it.matches(Regex("[0-9a-f]{64}"))) { "Invalid SHA-256 certificate fingerprint" }
     }.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     init {
-        require(base.protocol=="https" && base.host.isNotBlank() && base.userInfo==null &&
-            base.path.isEmpty() && base.query==null && base.ref==null) { "Use the HTTPS address printed by the desktop bridge" }
         require(token.length in 32..128 && token.matches(Regex("[a-zA-Z0-9_-]+"))) { "Invalid pairing token" }
     }
     private val tls=SSLContext.getInstance("TLS").apply {
@@ -34,7 +37,8 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
             }
         }),null)
     }
-    private fun request(path:String,body:JSONObject?=null):JSONObject {
+    private fun requestAt(index:Int,path:String,body:JSONObject?=null):JSONObject {
+        val base=endpoints[index].url
         val connection=URL(base.toString()+path).openConnection() as HttpsURLConnection
         try {
             connection.sslSocketFactory=tls.socketFactory
@@ -43,8 +47,16 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
             connection.instanceFollowRedirects=false
             connection.connectTimeout=4000;connection.readTimeout=4000
             connection.setRequestProperty("Authorization","Bearer $token")
-            if(body!=null){connection.requestMethod="POST";connection.doOutput=true;connection.setRequestProperty("Content-Type","application/json");connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}}
-            if(connection.responseCode!=200)throw java.io.IOException("Desktop unavailable or rejected authentication (${connection.responseCode})")
+            if(body!=null){
+                val bytes=body.toString().toByteArray(Charsets.UTF_8)
+                connection.requestMethod="POST";connection.doOutput=true
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.setRequestProperty("Content-Type","application/json")
+                connection.outputStream.use{it.write(bytes)}
+            }
+            val status=connection.responseCode
+            if(status==200||status==409||status==503){activeIndex=index;connected=true}
+            if(status!=200)throw HttpFailure(status)
             val bytes=connection.inputStream.use { stream ->
                 val out=java.io.ByteArrayOutputStream()
                 val buf=ByteArray(4096)
@@ -53,6 +65,25 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
             }
             return JSONObject(bytes.toString(Charsets.UTF_8))
         }finally{connection.disconnect()}
+    }
+    /** Read-only requests may fail over. Never replay a toggle/seek/write after an ambiguous failure. */
+    private fun request(path:String,body:JSONObject?=null):JSONObject {
+        if(body!=null)return requestAt(activeIndex,path,body)
+        var preferred=activeIndex
+        val now=android.os.SystemClock.elapsedRealtime()
+        // Recheck LAN occasionally after failover, rather than permanently favoring the VPN.
+        if(preferred!=0&&endpoints.size>1&&now-lastPreferredProbe>=60000L){
+            preferred=0;lastPreferredProbe=now
+        }else if(preferred==0)lastPreferredProbe=now
+        val order=listOf(preferred)+endpoints.indices.filter{it!=preferred}
+        var failure:java.io.IOException?=null
+        for(index in order){
+            try{return requestAt(index,path)}
+            catch(e:HttpFailure){throw e}
+            catch(e:java.io.IOException){failure=e}
+        }
+        connected=false
+        throw failure?:java.io.IOException("Desktop unreachable")
     }
     fun state()=request("/state")
     fun library()=request("/library")

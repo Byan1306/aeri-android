@@ -6,6 +6,7 @@ Requires websocket-client, a local TLS certificate and private key.
 """
 import argparse
 import hashlib
+import ipaddress
 import hmac
 import http.server
 import json
@@ -214,36 +215,69 @@ def handler_factory(desktop, token, library=None):
             self.respond(200 if ok else 503, {"accepted": ok})
     return Handler
 
+PRIVATE_NETWORKS = tuple(ipaddress.IPv4Network(x) for x in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"
+))
+
+def private_bind(value):
+    try:
+        address = ipaddress.IPv4Address(value)
+    except ipaddress.AddressValueError:
+        raise ValueError("Use an explicit private IPv4 address") from None
+    if not any(address in net for net in PRIVATE_NETWORKS):
+        raise ValueError("Public, wildcard and loopback binds are not permitted")
+    return str(address)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bind", required=True, help="LAN IP address of this PC")
+    parser.add_argument("--bind", required=True, help="Private LAN or VPN IPv4 address of this PC")
+    parser.add_argument("--also-bind", action="append", default=[], help="Additional private VPN or LAN IPv4 interface")
     parser.add_argument("--port", type=int, default=28443)
     parser.add_argument("--cert", required=True, help="PEM certificate")
     parser.add_argument("--key", required=True, help="PEM private key")
     parser.add_argument("--library", default=str(Path.home() / ".aeri-android" / "library.json"), help="Private portable-library storage file")
     args = parser.parse_args()
-    if args.bind in ("0.0.0.0", "::"):
-        parser.error("bind to a specific LAN address")
+    try:
+        addresses = list(dict.fromkeys(private_bind(x) for x in [args.bind] + args.also_bind))
+        if len(addresses) > 2 or not 1 <= args.port <= 65535:
+            raise ValueError("Use at most two private addresses and a valid port")
+    except ValueError as e:
+        parser.error(str(e))
     token = secrets.token_urlsafe(32)
     desktop = Desktop()
+    library = LibraryStore(args.library)
     worker = threading.Thread(target=desktop.loop, daemon=True)
-    server = http.server.ThreadingHTTPServer((args.bind, args.port), handler_factory(desktop, token, LibraryStore(args.library)))
-    server.daemon_threads = True
+    servers = []
+    workers = []
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(args.cert, args.key)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
     with open(args.cert, encoding="ascii") as f:
         fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).hexdigest()
-    worker.start()
-    print(f"Address: https://{args.bind}:{args.port}\nFingerprint: {fingerprint}\nPairing token: {token}\nKeep this terminal private.", flush=True)
     try:
-        server.serve_forever()
+        for address in addresses:
+            server = http.server.ThreadingHTTPServer((address, args.port), handler_factory(desktop, token, library))
+            servers.append(server)
+            server.daemon_threads = True
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        worker.start()
+        for server in servers:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            workers.append(thread)
+        for address in addresses:
+            print(f"Address: https://{address}:{args.port}", flush=True)
+        print(f"Fingerprint: {fingerprint}\nPairing token: {token}\nKeep this terminal private.", flush=True)
+        while True:
+            time.sleep(1)
     except KeyboardInterrupt:
         pass
     finally:
         desktop.running = False
-        server.server_close()
+        for server in servers[:len(workers)]:
+            server.shutdown()
+        for server in servers:
+            server.server_close()
 
 if __name__ == "__main__":
     main()

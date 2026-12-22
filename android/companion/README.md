@@ -11,3 +11,19 @@ python desktop_bridge.py --bind YOUR_PC_LAN_IP --cert bridge-cert.pem --key brid
 Keep the private key and terminal private. Pair the Android client with the HTTPS address, certificate SHA-256 fingerprint, and one-time-per-process secret printed locally. Certificate pinning rejects another certificate; tokens are not logged or stored by the mobile client. The bridge limits commands and authenticates requests before use. Stop the bridge when not needed; the token rotates on restart.
 
 This is a development integration, still requiring a real phone-to-PC test and security review. Local playback on the phone is independent. No audio leaves the PC.
+
+## Local and remote on the same paired connection
+
+For access outside your home network, use a private VPN between your PC and Android phone (for example, Tailscale, or your own WireGuard network). This is not a publicly exposed relay. Both devices must be connected to that private network. Install and sign in using your own account:
+- Windows: https://tailscale.com/docs/install/windows
+- Android: https://tailscale.com/docs/install/android
+
+Use the private IPv4 addresses assigned to the PC. Start the bridge on both the local interface and the VPN interface:
+```sh
+python desktop_bridge.py --bind YOUR_PC_LAN_IP --also-bind YOUR_PC_VPN_IP --cert bridge-cert.pem --key bridge-key.pem
+```
+For VPN-only access, put the VPN IP in `--bind` and omit `--also-bind`. Restrict the PC firewall and VPN access controls to your own paired devices and TCP 28443; never forward this port on your router. Only explicit RFC1918 or 100.64.0.0/10 addresses are accepted; no public or wildcard binds. The Python service shares one TLS fingerprint, bearer token, upstream PC socket, and portable library between both listeners.
+
+In Android Settings → Desktop connection, enter the printed LAN and/or VPN HTTPS address, certificate fingerprint and token. No repeated pairing is needed when switching networks during this session. Reads can fall back on the other address, and the local route is periodically preferred again; commands and writes are not automatically replayed after uncertain failures. Opt into automatic library merging once per minute while the app is open. The token is cleared on disconnect and changes whenever the bridge restarts.
+
+The PC and bridge must be running and reachable for both modes; this does not supply a cloud account or store music in a third-party server when the PC is offline. Portable metadata merge preserves additions, does not synchronize deletions/unlikes, and only understands authorized HTTPS sources. Physical-device VPN and handoff tests are still required.
