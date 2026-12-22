@@ -4,6 +4,7 @@
 
 pub mod music_search;
 pub mod music_audio;
+mod mobile;
 
 use std::ffi::c_void;
 

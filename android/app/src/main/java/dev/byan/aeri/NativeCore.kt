@@ -4,6 +4,14 @@ package dev.byan.aeri
 /** JNI adapter to the extracted GPL original algorithms. Local dev builds may use the tested Kotlin fallback. */
 object NativeCore {
     val loaded:Boolean=runCatching{System.loadLibrary("aeri_core");true}.getOrDefault(false)
+    @JvmStatic private external fun nativePage(kind: Int, input: ByteArray): ByteArray?
+    internal enum class Format(val code: Int) { AERI(0), COMMONS(1), YOUTUBE(2) }
+    internal fun page(format: Format, input: ByteArray): org.json.JSONObject {
+        check(loaded) { "Native music engine unavailable" }
+        require(input.size in 1..2097152)
+        val result = nativePage(format.code, input) ?: error("Invalid music response")
+        return org.json.JSONObject(result.toString(Charsets.UTF_8))
+    }
     @JvmStatic private external fun nativeCounts(heardMs:Long,lengthMs:Long):Boolean
     @JvmStatic private external fun nativeValidCode(packed:Long):Boolean
     @JvmStatic private external fun nativeValidVideoId(lo:Long,hi:Int):Boolean
