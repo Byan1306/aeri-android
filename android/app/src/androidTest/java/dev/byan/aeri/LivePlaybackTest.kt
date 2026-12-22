@@ -5,6 +5,12 @@ import android.content.ComponentName
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performScrollToNode
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -32,10 +38,6 @@ class LivePlaybackTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("aeriLive") == "true")
         val runner=InstrumentationRegistry.getInstrumentation()
         val context=runner.targetContext
-        val page=runBlocking { MusicSearch.search("piano",null,null) }
-        assertTrue("Need two verified recordings",page.audio.size>=2)
-        val tracks=page.audio.take(2)
-        assertNotEquals(tracks[0].id,tracks[1].id)
         val future=MediaController.Builder(context,SessionToken(context,ComponentName(context,PlaybackService::class.java))).buildAsync()
         val controller=future.get(20,TimeUnit.SECONDS)
         fun onMain(action:()->Unit)=runner.runOnMainSync { action() }
@@ -53,14 +55,30 @@ class LivePlaybackTest {
             fail(description)
         }
         try {
+            // Exercise the actual search screen, not just the transport or a
+            // manufactured MediaItem. The UI click creates the session queue.
+            compose.onNodeWithText("Search").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("piano")
+            compose.onNodeWithText("Search public-domain recordings").performClick()
+            compose.waitUntil(90000) {
+                runCatching {
+                    compose.onNodeWithTag("music-browse-list").performScrollToNode(hasTestTag("authorized-recording-0"))
+                    true
+                }.getOrDefault(false)
+            }
+            compose.onNodeWithTag("authorized-recording-0").performClick()
+            awaitState("First real track did not play") { controller.isPlaying && controller.duration>15000 && controller.currentPosition>1000 }
+            var secondId=""
             onMain {
-                assertTrue(SourcePlayback.setRecordings(tracks))
+                assertTrue("Need at least two distinct verified recordings",controller.mediaItemCount>=2)
+                assertEquals(0,controller.currentMediaItemIndex)
+                val firstId=requireNotNull(controller.currentMediaItem).mediaId
+                secondId=controller.getMediaItemAt(1).mediaId
+                assertNotEquals(firstId,secondId)
+                assertTrue(firstId.startsWith("commons-") && secondId.startsWith("commons-"))
                 controller.shuffleModeEnabled=false
                 controller.repeatMode=Player.REPEAT_MODE_OFF
-                controller.setMediaItems(tracks.map{it.item()},0,0)
-                controller.prepare();controller.play()
             }
-            awaitState("First real track did not play") { controller.isPlaying && controller.duration>15000 && controller.currentPosition>1000 }
             onMain { controller.pause() }
             awaitState("Pause did not take effect") { !controller.isPlaying }
             var paused=0L
@@ -72,19 +90,23 @@ class LivePlaybackTest {
             awaitState("Forward seek failed") { controller.isPlaying && controller.currentPosition in 9500L..15000L }
             onMain { controller.seekTo(2000) }
             awaitState("Backward seek failed") { controller.isPlaying && controller.currentPosition in 1800L..7000L }
-            // Explicitly put the activity in the background while the MediaSession
-            // continues. This verifies service playback independent of the screen UI.
-            runner.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
+            // Turn off the emulator display; verify continued service playback,
+            // not merely that playWhenReady is true with the app open.
+            val power=requireNotNull(context.getSystemService(android.os.PowerManager::class.java))
+            runner.uiAutomation.executeShellCommand("input keyevent KEYCODE_SLEEP").close()
+            awaitState("Screen did not turn off") { !power.isInteractive }
             var before=0L
             onMain { before=controller.currentPosition }
-            awaitState("Background service did not advance") { controller.isPlaying && controller.currentPosition>before+1000 }
+            awaitState("Screen-off service did not advance") { !power.isInteractive && controller.isPlaying && controller.currentPosition>before+1000 }
             onMain { controller.seekTo(controller.duration-1500) }
             awaitState("Queue did not advance to the second real recording",60000) {
-                controller.currentMediaItem?.mediaId == tracks[1].id && controller.isPlaying && controller.currentPosition>1000
+                controller.currentMediaItem?.mediaId == secondId && controller.isPlaying && controller.currentPosition>1000
             }
             onMain { assertTrue(controller.duration>0) }
         } finally {
             onMain { controller.stop();controller.clearMediaItems();MediaController.releaseFuture(future);SourcePlayback.clear() }
+            runner.uiAutomation.executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
+            runner.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
             runner.uiAutomation.executeShellCommand("am start -n dev.byan.aeri/.MainActivity").close()
         }
     }

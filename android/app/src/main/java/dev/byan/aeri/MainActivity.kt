@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -643,7 +644,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                     Row(verticalAlignment=Alignment.CenterVertically){Text("Speed ${"%.2f".format(speed)}×",color=Soft);Slider(value=speed.coerceIn(.5f,2f),onValueChange={player?.setPlaybackSpeed(it)},valueRange=.5f..2f,modifier=Modifier.weight(1f).padding(start=12.dp))}
                 }
             }else{
-                LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=24.dp,bottom=18.dp)){
+                LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp).testTag("music-browse-list"),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(top=24.dp,bottom=18.dp)){
                     item{
                         Row(verticalAlignment=Alignment.CenterVertically){
                             Column(Modifier.weight(1f)){Text(when(tab){0->"Aeri";1->navigation[1];2->listId?.let{id->playlists.find{it.id==id}?.name}?:"Your library";else->navigation[3]},fontSize=32.sp,fontWeight=FontWeight.Bold)}
@@ -691,8 +692,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                             TextButton(onClick={playMatch(VideoLink(video.id))},enabled=linked!=null&&player!=null){Text(if(linked!=null) "Play authorized audio" else "No authorized audio")}
                                         }
                                     }
-                                } else items(page.audio){recording->
-                                    SongRow(recording,accent,onPlay={playRecording(recording,page)},onMenu={},showMenu=false)
+                                } else itemsIndexed(page.audio){index,recording->
+                                    SongRow(recording,accent,modifier=Modifier.testTag("authorized-recording-$index"),onPlay={playRecording(recording,page)},onMenu={},showMenu=false)
                                 }
                                 if(page.next!=null)item{OutlinedButton(onClick={searchOnline(true)},enabled=!busy){Text("Next page")}}
                             }
