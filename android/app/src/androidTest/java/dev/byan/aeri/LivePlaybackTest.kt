@@ -25,6 +25,22 @@ import org.junit.Test
 class LivePlaybackTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    @Test fun publicRecordingReachesAAudioThroughRodio() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("aeriLive") == "true")
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val request = okhttp3.Request.Builder()
+            .url("https://upload.wikimedia.org/wikipedia/commons/a/a5/F%C3%BCr-Elise-Audio-Sample-measures-1-4.ogg")
+            .header("User-Agent", MusicSearch.USER_AGENT).build()
+        val recording = runBlocking { MusicSearch.fetch(request, SourceHttp.client) }
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(recording)
+            .joinToString("") { "%02x".format(it) }
+        assertEquals("0f997fac6874623af136901d1581a054c340085d25fc088a72aa0c472f8bfadc", hash)
+        assertTrue(NativeCore.loaded)
+        val frames = NativeCore.nativePreview(app, recording)
+        assertTrue("Expected about six seconds submitted to AAudio, got $frames frames",
+            frames in 275000..300000)
+    }
+
     @Test fun publicRecordingPlaysInAeriThroughTheService() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("aeriLive") == "true")
         val runner = InstrumentationRegistry.getInstrumentation()

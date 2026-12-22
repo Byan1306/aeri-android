@@ -10,6 +10,7 @@ mod sources;
 #[path = "../../../src/audio/eq.rs"]
 pub mod eq;
 mod dsp;
+pub mod preview;
 
 use std::ffi::c_void;
 

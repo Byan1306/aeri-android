@@ -4,6 +4,7 @@ package dev.byan.aeri
 /** JNI adapter to the extracted GPL original algorithms. Local dev builds may use the tested Kotlin fallback. */
 object NativeCore {
     val loaded:Boolean=runCatching{System.loadLibrary("aeri_core");true}.getOrDefault(false)
+    @JvmStatic external fun nativePreview(app: android.content.Context, recording: ByteArray): Int
     @JvmStatic external fun nativePreset(index: Int, output: FloatArray): Boolean
     @JvmStatic external fun nativePcm(buffer: java.nio.ByteBuffer, size: Int, generation: Long,
         rate: Int, channels: Int, gains: FloatArray): Boolean
