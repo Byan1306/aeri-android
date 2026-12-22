@@ -1,0 +1,42 @@
+name: Aeri pure Android checks
+on:
+  push:
+    branches: [feature/pure-android-port]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check Android compatibility crate on host
+        run: cargo check --manifest-path android/core/Cargo.toml
+      - name: Original Aeri search parser regression tests
+        run: cargo test --manifest-path android/core/Cargo.toml --lib ytm::tests:: -- --nocapture
+      - name: Live anonymous metadata search (four categories)
+        run: cargo test --manifest-path android/core/Cargo.toml --test search_live -- --ignored --nocapture
+  arm64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install SDK and NDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Native ARM64 build
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" bash android/scripts/build-original.sh
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Compatibility AAR
+        run: gradle -p android :compat:assembleDebug --no-daemon
