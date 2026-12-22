@@ -48,12 +48,14 @@ class DesktopClient(address:String, fingerprint:String, private val token:String
             val bytes=connection.inputStream.use { stream ->
                 val out=java.io.ByteArrayOutputStream()
                 val buf=ByteArray(4096)
-                while(true){val n=stream.read(buf);if(n<0)break;if(out.size()+n>256*1024)throw java.io.IOException("Response too large");out.write(buf,0,n)}
+                while(true){val n=stream.read(buf);if(n<0)break;if(out.size()+n>2*1024*1024)throw java.io.IOException("Response too large");out.write(buf,0,n)}
                 out.toByteArray()
             }
             return JSONObject(bytes.toString(Charsets.UTF_8))
         }finally{connection.disconnect()}
     }
     fun state()=request("/state")
+    fun library()=request("/library")
+    fun saveLibrary(revision:Int, library:JSONObject)=request("/library",JSONObject().put("revision",revision).put("library",library))
     fun command(cmd:String,value:Double?=null)=request("/command",JSONObject().put("cmd",cmd).apply{if(value!=null)put("value",value)})
 }

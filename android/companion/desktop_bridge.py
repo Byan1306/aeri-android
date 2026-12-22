@@ -13,6 +13,9 @@ import secrets
 import ssl
 import threading
 import time
+import os
+import tempfile
+from pathlib import Path
 import websocket
 
 MAX_BODY = 4096
@@ -87,7 +90,66 @@ class Desktop:
             except (OSError, websocket.WebSocketException):
                 return False
 
-def handler_factory(desktop, token):
+MAX_LIBRARY = 2 * 1024 * 1024
+
+class LibraryStore:
+    """A paired-device portable library, separate from upstream account data."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.Lock()
+
+    def _read(self):
+        if not self.path.exists():
+            return {"revision": 0, "library": {"version": 1, "songs": [], "playlists": []}}
+        with self.path.open("rb") as f:
+            raw = f.read(MAX_LIBRARY + 1)
+        if len(raw) > MAX_LIBRARY:
+            raise ValueError("library too large")
+        return json.loads(raw)
+
+    def get(self):
+        with self.lock:
+            return self._read()
+
+    def put(self, obj):
+        if not isinstance(obj, dict) or type(obj.get("revision")) is not int:
+            raise ValueError("invalid revision")
+        lib = obj.get("library")
+        if not isinstance(lib, dict) or lib.get("version") != 1:
+            raise ValueError("invalid library")
+        if not isinstance(lib.get("songs"), list) or not isinstance(lib.get("playlists"), list):
+            raise ValueError("invalid arrays")
+        if len(lib["songs"]) > 5000 or len(lib["playlists"]) > 1000:
+            raise ValueError("too many items")
+        from urllib.parse import urlsplit
+        for song in lib["songs"]:
+            if not isinstance(song, dict) or not isinstance(song.get("uri"), str) or song.get("offlineUri"):
+                raise ValueError("invalid track")
+            url = urlsplit(song["uri"])
+            if url.scheme != "https" or not url.hostname or url.username or url.password:
+                raise ValueError("nonportable URL")
+        with self.lock:
+            current = self._read()
+            if obj["revision"] != current["revision"]:
+                return None
+            data = {"revision": current["revision"] + 1, "library": lib}
+            encoded = json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
+            if len(encoded) > MAX_LIBRARY:
+                raise ValueError("library too large")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp = tempfile.mkstemp(dir=self.path.parent)
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(encoded)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temp, self.path)
+            finally:
+                if os.path.exists(temp):
+                    os.unlink(temp)
+            return data
+
+def handler_factory(desktop, token, library=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -115,6 +177,11 @@ def handler_factory(desktop, token):
         def do_GET(self):
             if not self.authorized():
                 return
+            if self.path == "/library" and library is not None:
+                try:
+                    return self.respond(200, library.get())
+                except (OSError, ValueError):
+                    return self.respond(500, {"error": "library unavailable"})
             if self.path != "/state":
                 return self.respond(404, {"error": "not found"})
             state = desktop.state()
@@ -123,6 +190,17 @@ def handler_factory(desktop, token):
         def do_POST(self):
             if not self.authorized():
                 return
+            if self.path == "/library" and library is not None:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= MAX_LIBRARY:
+                        raise ValueError()
+                    result = library.put(json.loads(self.rfile.read(length)))
+                    return self.respond(200 if result else 409, result or {"error": "revision conflict"})
+                except (TypeError, ValueError, UnicodeError):
+                    return self.respond(400, {"error": "invalid library"})
+                except OSError:
+                    return self.respond(500, {"error": "library unavailable"})
             if self.path != "/command":
                 return self.respond(404, {"error": "not found"})
             try:
@@ -142,13 +220,14 @@ def main():
     parser.add_argument("--port", type=int, default=28443)
     parser.add_argument("--cert", required=True, help="PEM certificate")
     parser.add_argument("--key", required=True, help="PEM private key")
+    parser.add_argument("--library", default=str(Path.home() / ".aeri-android" / "library.json"), help="Private portable-library storage file")
     args = parser.parse_args()
     if args.bind in ("0.0.0.0", "::"):
         parser.error("bind to a specific LAN address")
     token = secrets.token_urlsafe(32)
     desktop = Desktop()
     worker = threading.Thread(target=desktop.loop, daemon=True)
-    server = http.server.ThreadingHTTPServer((args.bind, args.port), handler_factory(desktop, token))
+    server = http.server.ThreadingHTTPServer((args.bind, args.port), handler_factory(desktop, token, LibraryStore(args.library)))
     server.daemon_threads = True
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2

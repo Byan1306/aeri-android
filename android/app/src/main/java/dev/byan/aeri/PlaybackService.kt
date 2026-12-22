@@ -22,6 +22,7 @@ const val SLEEP_COMMAND="dev.byan.aeri.SLEEP"
 const val LOOP_COMMAND="dev.byan.aeri.LOOP"
 const val EQ_COMMAND="dev.byan.aeri.EQ"
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var engine: ExoPlayer? = null
@@ -88,7 +89,7 @@ class PlaybackService : MediaSessionService() {
                     }
                     else->false
                 }
-                return Futures.immediateFuture(SessionResult(if(success)SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                return Futures.immediateFuture(SessionResult(if(success)SessionResult.RESULT_SUCCESS else androidx.media3.session.SessionError.ERROR_NOT_SUPPORTED))
             }
         }
         session=MediaSession.Builder(this,player).setSessionActivity(intent).setCallback(callback).build()

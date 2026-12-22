@@ -95,9 +95,12 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var desktop by remember { mutableStateOf<DesktopClient?>(null) }
     var desktopState by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var desktopError by remember { mutableStateOf("") }
+    var followDesktop by remember { mutableStateOf(false) }
     var desktopAddress by remember { mutableStateOf("") }
     var desktopFingerprint by remember { mutableStateOf("") }
     var desktopToken by remember { mutableStateOf("") }
+    var catalogUrl by remember { mutableStateOf("") }
+    var syncBusy by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     val prefs=remember { context.getSharedPreferences("appearance",0) }
     var palette by remember { mutableIntStateOf(prefs.getInt("palette",0)) }
@@ -128,8 +131,42 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     }
     fun save() = library.save(songs,playlists)
     fun update(s:Song) { songs=songs.map{if(it.id==s.id)s else it};save() }
+    fun loadCatalog(){
+        val address=catalogUrl.trim()
+        scope.launch {
+            busy=true
+            try {
+                val loaded=withContext(Dispatchers.IO){Catalog.fetch(address)}
+                val existing=songs.associateBy{it.uri}
+                songs=(songs+loaded.map{r->existing[r.uri]?.let{l->r.copy(id=l.id,favorite=l.favorite,plays=l.plays,recent=l.recent,offlineUri=l.offlineUri,lyrics=r.lyrics.ifBlank{l.lyrics})}?:r}).associateBy{it.uri}.values.toList()
+                save();message="Catalog loaded · ${loaded.size} tracks"
+            } catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Catalog unavailable"}
+            finally{busy=false}
+        }
+    }
+    fun syncLibrary(){
+        val client=desktop?:return
+        if(syncBusy)return
+        scope.launch{
+            syncBusy=true
+            try{
+                val remote=withContext(Dispatchers.IO){client.library()}
+                val revision=remote.getInt("revision")
+                val snapshot=PortableLibrary.merge(LibrarySnapshot(songs,playlists),PortableLibrary.decode(remote.getJSONObject("library")))
+                withContext(Dispatchers.IO){client.saveLibrary(revision,PortableLibrary.encode(snapshot.songs,snapshot.playlists))}
+                // Merge again to preserve any changes made while the request was in flight.
+                val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),snapshot)
+                songs=merged.songs;playlists=merged.playlists;save()
+                message="Portable library synced to PC bridge"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Library sync failed"}
+            finally{syncBusy=false}
+        }
+    }
     fun play(track:Song, from:List<Song> = songs){
         val p=player?:return
+        followDesktop=false
         val tracks=if(from.any{it.id==track.id})from else listOf(track)
         p.setMediaItems(tracks.map{it.item()},tracks.indexOfFirst{it.id==track.id},0)
         p.prepare();p.play()
@@ -170,6 +207,36 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             message="Added ${loaded.size} audio file(s)"
         }
     }
+    val desktopPlaylistImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)scope.launch{
+            try {
+                val doc=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{Catalog.readLimited(it)}?:error("Cannot open file")}
+                val (playlist,missing)=PortableLibrary.desktopPlaylist(org.json.JSONObject(doc),songs)
+                playlists=playlists+playlist;save();message="Imported ${playlist.tracks.size} matches · $missing without authorized audio"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Invalid desktop playlist"}
+        }
+    }
+    val backupExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
+        if(uri!=null)scope.launch{
+            try{
+                val data=PortableLibrary.encode(songs,playlists).toString()
+                withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri,"wt")?.use{it.write(data.toByteArray())}?:error("Cannot open destination")}
+                message="Portable backup saved"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Backup failed"}
+        }
+    }
+    val backupImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)scope.launch{
+            try{
+                val data=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{Catalog.readLimited(it)}?:error("Cannot open backup")}
+                val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),PortableLibrary.decode(org.json.JSONObject(data)))
+                songs=merged.songs;playlists=merged.playlists;save();message="Portable backup merged"
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(e:Exception){message=e.message?:"Invalid backup"}
+        }
+    }
     val lyricImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null){val target=lyricTarget;scope.launch{
             val content=withContext(Dispatchers.IO){runCatching {context.contentResolver.openInputStream(uri)?.bufferedReader()?.use{reader->reader.readText().take(256000)}}.getOrNull()}
@@ -185,6 +252,18 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             catch(e:Exception){desktopError=e.message?:"Desktop disconnected";desktopState=null}
             delay(2000)
         }
+    }
+    LaunchedEffect(desktopState,followDesktop,player,songs){
+        if(!followDesktop || player==null)return@LaunchedEffect
+        val state=desktopState
+        val track=songs.find{it.videoId.isNotBlank()&&it.videoId==state?.optString("id")}
+        if(state==null||track==null){player.pause();return@LaunchedEffect}
+        val target=state.optLong("position").coerceAtLeast(0)*1000L
+        if(player.currentMediaItem?.mediaId!=track.id){
+            player.setMediaItem(track.item(),target);player.prepare()
+        } else if(kotlin.math.abs(player.currentPosition-target)>2500L)player.seekTo(target)
+        player.setPlaybackSpeed(1f)
+        if(state.optBoolean("playing"))player.play() else player.pause()
     }
     fun desktopCommand(cmd:String){val client=desktop?:return;scope.launch{
         try{withContext(Dispatchers.IO){client.command(cmd)}}catch(e:Exception){message=e.message?:"Desktop command failed"}
@@ -284,11 +363,17 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                             val recents=songs.filter{it.recent>0}.sortedByDescending{it.recent}
                             item{Section("Recently played")}
                             if(recents.isEmpty())item{Text("Play a song to see it here.",color=Soft)} else items(recents.take(10)){s->SongRow(s,accent,onPlay={play(s,recents)},onMenu={editSong=s;dialog="song"})}
+                            item{Section("Recommended from your library")}
+                            val favoriteArtists=songs.filter{it.favorite||it.plays>0}.map{it.artist}.toSet()
+                            val recs=songs.filter{it.plays==0&&it.artist in favoriteArtists}.take(8)
+                            if(recs.isEmpty())item{Text("Like or play songs to discover more from those artists.",color=Soft)}
+                            else items(recs){s->SongRow(s,accent,onPlay={play(s,recs)},onMenu={editSong=s;dialog="song"})}
                             item{Section("All songs")}
                             items(songs){s->SongRow(s,accent,onPlay={play(s)},onMenu={editSong=s;dialog="song"})}
                         }
                         1->{
                             item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Songs, albums, artists")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
+                            item{OutlinedButton(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}}
                             val results=songs.filter{("${it.title} ${it.artist} ${it.album}").contains(search,true)}
                             if(results.isEmpty())item{Text("No matches in your library.",color=Soft)}
                             items(results){s->SongRow(s,accent,onPlay={play(s,results)},onMenu={editSong=s;dialog="song"})}
@@ -312,6 +397,15 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         }
                         else->{
                             item{Section("Appearance");Text("Accent color",color=Soft);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){accents.forEachIndexed{i,c->Surface(color=c,shape=RoundedCornerShape(22.dp),modifier=Modifier.size(54.dp).clickable{palette=i;prefs.edit().putInt("palette",i).apply()}){Box(contentAlignment=Alignment.Center){if(palette==i)Icon(Icons.Filled.Check,null,tint=Night)}}}}}
+                            item{
+                                Section("Music sources")
+                                Button(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}
+                                Text("Search and play tracks from a configured authorized HTTPS catalog.",color=Soft)
+                                Section("Portable library")
+                                TextButton(onClick={desktopPlaylistImporter.launch(arrayOf("application/json","text/plain"))}){Text("Import Aeri desktop playlist JSON")}
+                                TextButton(onClick={backupExporter.launch("aeri-library.json")}){Text("Export portable library")}
+                                TextButton(onClick={backupImporter.launch(arrayOf("application/json","text/plain"))}){Text("Merge portable backup")}
+                            }
                             item{Section("Listening statistics");Text("${songs.sumOf{it.plays}} plays  •  ${songs.size} tracks",color=Soft)}
                             items(songs.filter{it.plays>0}.sortedByDescending{it.plays}.take(10)){s->Row{Text(s.title,Modifier.weight(1f),maxLines=1);Text("${s.plays} plays",color=Soft)}}
                             item{
@@ -325,10 +419,26 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                         IconButton(onClick={desktopCommand("toggle")}){Icon(if(desktopState?.optBoolean("playing")==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Desktop play or pause")}
                                         IconButton(onClick={desktopCommand("next")}){Icon(Icons.Filled.SkipNext,"Desktop next")}
                                     }
-                                    TextButton(onClick={desktop=null;desktopToken="";desktopState=null}){Text("Disconnect")}
+                                    Button(onClick={syncLibrary()},enabled=!syncBusy){Text(if(syncBusy)"Syncing…" else "Sync portable library")}
+                                    Text("Merges authorized HTTPS tracks, favorites and playlists with the PC bridge. Does not edit the desktop YouTube account.",color=Soft)
+                                    val matching=songs.find{it.videoId.isNotBlank() && it.videoId==desktopState?.optString("id")}
+                                    if(matching!=null && player!=null)TextButton(onClick={
+                                        val client=desktop
+                                        val state=desktopState
+                                        scope.launch{
+                                            try{
+                                                if(client!=null&&state?.optBoolean("playing")==true)withContext(Dispatchers.IO){client.command("toggle")}
+                                                followDesktop=false;play(matching,listOf(matching));player.seekTo((state?.optLong("position")?:0L)*1000L)
+                                                if(state?.optBoolean("playing")!=true)player.pause()
+                                            }catch(e:Exception){message=e.message?:"Handoff failed"}
+                                        }
+                                    }){Text("Continue this matched track on phone")}
+                                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN listening together · matched authorized tracks only",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={followDesktop=it})}
+                                    if(followDesktop&&matching==null)Text("Waiting for a track available in your authorized catalog.",color=Soft)
+                                    TextButton(onClick={followDesktop=false;desktop=null;desktopToken="";desktopState=null}){Text("Disconnect")}
                                 }
                             }
-                            item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("Imported files and authorized audio URLs. Desktop control is experimental; catalog and cross-device media handoff are not available yet.",color=Soft)}
+                            item{Section("About");Text("Unofficial development port · GPL-3.0",color=Soft);Text("Authorized catalogs and local files. Desktop control and portable-library sync use the paired bridge; account-level synchronization is not included.",color=Soft)}
                         }
                     }
                 }
@@ -348,6 +458,10 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 OutlinedTextField(desktopToken,{desktopToken=it},label={Text("Pairing token")},singleLine=true,visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
             }},confirmButton={TextButton(onClick={runCatching{DesktopClient(desktopAddress,desktopFingerprint,desktopToken)}.onSuccess{desktop=it;desktopError="";desktopToken="";dialog=""}.onFailure{message=it.message?:"Invalid pairing details";dialog="";desktopToken=""}}){Text("Connect")}},dismissButton={TextButton(onClick={desktopToken="";dialog=""}){Text("Cancel")}})
 
+            "catalog"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect music catalog")},text={Column{
+                Text("Enter a HTTPS JSON catalog from a provider that permits direct audio playback. Tracks are added to your library.")
+                OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("Catalog URL")},singleLine=true)
+            }},confirmButton={TextButton(enabled=Catalog.https(catalogUrl.trim())&&!busy,onClick={dialog="";loadCatalog()}){Text("Load catalog")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{
@@ -355,9 +469,22 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 TextButton(onClick={player?.addMediaItem(s.item());dialog=""},enabled=player!=null){Text("Add to queue")}
                 TextButton(onClick={lyricTarget=s.id;dialog="";lyricImporter.launch(arrayOf("*/*"))}){Text("Import lyrics")}
                 playlists.forEach{p->TextButton(onClick={playlists=playlists.map{if(it.id==p.id)it.copy(tracks=(it.tracks+s.id).distinct())else it};save();dialog=""}){Text("Add to ${p.name}")}}
+                if(s.downloadable && s.offlineUri.isBlank())TextButton(enabled=!busy,onClick={
+                    dialog="";scope.launch{
+                        busy=true
+                        try{
+                            val path=withContext(Dispatchers.IO){Catalog.download(context,s)}
+                            songs.find{it.id==s.id}?.let{update(it.copy(offlineUri=path))}?:Catalog.delete(context,s.copy(offlineUri=path))
+                            message="Saved for offline listening"
+                        }catch(e:kotlinx.coroutines.CancellationException){throw e}
+                        catch(e:Exception){message=e.message?:"Download failed"}
+                        finally{busy=false}
+                    }
+                }){Text("Download for offline")}
+                if(s.offlineUri.isNotBlank())TextButton(onClick={Catalog.delete(context,s);songs.find{it.id==s.id}?.let{update(it.copy(offlineUri=""))};dialog=""}){Text("Remove offline copy")}
                 TextButton(onClick={dialog="remove"}){Text("Remove from library",color=MaterialTheme.colorScheme.error)}
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})}
-            "remove"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text("Remove ${s.title}?")},text={Text("The original audio file will not be deleted.")},confirmButton={TextButton(onClick={songs=songs.filter{it.id!=s.id};playlists=playlists.map{it.copy(tracks=it.tracks-s.id)};player?.let{p->for(i in p.mediaItemCount-1 downTo 0)if(p.getMediaItemAt(i).mediaId==s.id)p.removeMediaItem(i)};save();dialog="";full=false}){Text("Remove")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})}
+            "remove"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text("Remove ${s.title}?")},text={Text("The original audio file will not be deleted.")},confirmButton={TextButton(onClick={Catalog.delete(context,s);songs=songs.filter{it.id!=s.id};playlists=playlists.map{it.copy(tracks=it.tracks-s.id)};player?.let{p->for(i in p.mediaItemCount-1 downTo 0)if(p.getMediaItemAt(i).mediaId==s.id)p.removeMediaItem(i)};save();dialog="";full=false}){Text("Remove")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})}
         }
     }
 }
@@ -367,13 +494,14 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick=onPlay).padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
         Art(song,Modifier.size(54.dp),accent)
         Column(Modifier.weight(1f).padding(start=12.dp)){Text(song.title,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis);Text(song.artist,color=Soft,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+        if(song.offlineUri.isNotBlank())Icon(Icons.Filled.CheckCircle,"Available offline",tint=accent,modifier=Modifier.size(17.dp))
         if(song.favorite)Icon(Icons.Filled.Favorite,"Favorite",tint=accent,modifier=Modifier.size(17.dp))
         IconButton(onClick=onMenu){Icon(Icons.Filled.MoreVert,"Song options")}
     }
 }
 @Composable private fun Art(song:Song,modifier:Modifier,accent:Color){
     val context=LocalContext.current
-    val image by produceState<android.graphics.Bitmap?>(null,song.uri){value=withContext(Dispatchers.IO){if(!song.uri.startsWith("content:"))null else runCatching{val r=MediaMetadataRetriever();try{r.setDataSource(context,Uri.parse(song.uri));r.embeddedPicture?.let{bytes->val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds);val sample=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512);BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})}}finally{r.release()}}.getOrNull()}}
+    val image by produceState<android.graphics.Bitmap?>(null,song.uri,song.artwork){value=withContext(Dispatchers.IO){if(!song.uri.startsWith("content:"))Artwork.remote(song.artwork) else runCatching{val r=MediaMetadataRetriever();try{r.setDataSource(context,Uri.parse(song.uri));r.embeddedPicture?.let{bytes->val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds);val sample=maxOf(1,maxOf(bounds.outWidth,bounds.outHeight)/512);BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample})}}finally{r.release()}}.getOrNull()}}
     Box(modifier.clip(RoundedCornerShape(16.dp)).background(Brush.linearGradient(listOf(accent.copy(alpha=.55f),Color(0xFF3B2856),Night))),contentAlignment=Alignment.Center){
         if(image!=null)Image(image!!.asImageBitmap(),contentDescription="Album artwork",contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize())else Icon(Icons.Filled.MusicNote,null,tint=accent,modifier=Modifier.fillMaxSize(.38f))
     }

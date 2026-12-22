@@ -12,3 +12,23 @@ The app is intentionally provider-agnostic for the first implementation: import 
 Not a production build. A release requires device and accessibility testing, media source authorization, security review, upstream license review, and end-to-end feature parity verification.
 
 Experimental PC control is available via the separately started [TLS bridge](companion/README.md). It uses the original desktop's remote commands, pairs with a certificate fingerprint and a per-process random token, and does not stream audio or transfer the music library.
+
+## Authorized catalog and offline audio
+
+The Search/Settings catalog button accepts HTTPS JSON from a provider you control or have permission to use. It is not a YouTube Music login, extraction or streaming integration. Example format (placeholder URLs, not playable):
+
+```json
+{"version":1,"tracks":[{"title":"My recording","artist":"Artist","album":"Album","audioUrl":"https://music.example.org/recording.mp3","artworkUrl":"https://music.example.org/cover.jpg","lyrics":"[00:01.00]Original lyrics","downloadAllowed":true}]}
+```
+
+Supply your own direct media URLs; downloadable tracks must be explicitly licensed for offline use and served as an audio MIME type. Optional `videoId` (11-character upstream video ID) matches authorized audio to desktop metadata. No content is bundled. Catalog lyrics are supplied by the provider, not scraped. Catalog refresh preserves favorites and listening stats. Recommendations are local artist-based suggestions, not the desktop service's recommendation engine.
+
+## Portable sync and listening together
+
+Pair with the TLS desktop bridge as before. Its optional `--library PATH` stores a private portable JSON library on the PC. Settings → Sync portable library merges authorized HTTPS tracks, playlist memberships, favorites and latest listening date. Concurrent writes are rejected by revision; retry after refreshing. It deliberately does **not** write to the desktop application's YouTube account, synchronize deletions, or copy local file permissions/audio. Play counts merge by maximum, not per-event history. Use export/import for portable backups. Import an upstream desktop playlist exported as JSON: tracks are matched by `videoId`, and unmatched rows are reported. Never expose the bridge or pairing token to the internet.
+
+Follow PC playback is an experimental LAN listening mode: each paired phone follows the desktop state where a licensed audio match exists; position is corrected approximately, not sample-accurately. Continue on phone pauses the PC and starts the matched track at its last reported position. No native upstream Jam relay or cloud account integration yet.
+
+## Release status
+
+Development branch only. The original desktop app remains untouched. Full provider/account integration, native upstream Jam, Rust core integration, and physical-device testing are not yet complete. A distribution release must be built, tested and signed with a publisher-owned key; do not commit signing keys.

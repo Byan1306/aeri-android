@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package dev.byan.aeri
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CatalogInstrumentedTest {
+    private val json="""{"version":1,"tracks":[{"title":"Fixture","artist":"Test","audioUrl":"https://example.org/a.mp3","downloadAllowed":true,"videoId":"abcdefghijk","lyrics":"[00:01]hello"}]}"""
+    @Test fun catalogValidAndStable(){
+        val a=Catalog.parse(json).single()
+        assertEquals(a.id,Catalog.parse(json).single().id)
+        assertTrue(a.downloadable)
+        assertEquals("abcdefghijk",a.videoId)
+        assertEquals("[00:01]hello",a.lyrics)
+        assertTrue(runCatching{Catalog.parse(json.replace("https://","file://"))}.isFailure)
+    }
+    @Test fun portableRoundTripPreservesLocalFiles(){
+        val a=Catalog.parse(json).single()
+        val local=Song("local","Private","Test","content://private/song")
+        val playlist=Playlist("p","Mix",listOf(a.id,local.id))
+        val encoded=PortableLibrary.encode(listOf(a.copy(offlineUri="file:///private"),local),listOf(playlist))
+        val snapshot=PortableLibrary.decode(encoded)
+        assertEquals(1,snapshot.songs.size)
+        assertEquals("",snapshot.songs.single().offlineUri)
+        assertEquals(listOf(a.id),snapshot.playlists.single().tracks)
+        val merged=PortableLibrary.merge(LibrarySnapshot(listOf(a,local),listOf(playlist)),snapshot)
+        assertEquals(2,merged.songs.size)
+        assertEquals(2,merged.playlists.single().tracks.size)
+    }
+    @Test fun desktopExportMatchesOnlyAuthorizedTracks(){
+        val track=Catalog.parse(json).single()
+        val exported=JSONObject("""{"name":"Desktop list","tracks":[{"videoId":"abcdefghijk"},{"videoId":"unavailable"}]}""")
+        val (playlist,missing)=PortableLibrary.desktopPlaylist(exported,listOf(track))
+        assertEquals(listOf(track.id),playlist.tracks)
+        assertEquals(1,missing)
+    }
+}

@@ -13,15 +13,16 @@ import java.util.UUID
 
 data class Song(val id: String, val title: String, val artist: String, val uri: String,
                 val album: String = "", val favorite: Boolean = false, val lyrics: String = "",
-                val plays: Int = 0, val recent: Long = 0) {
-    fun item(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(uri)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build()).build()
+                val plays: Int = 0, val recent: Long = 0, val artwork: String = "",
+                val downloadable: Boolean = false, val offlineUri: String = "", val videoId: String = "") {
+    fun item(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(offlineUri.ifBlank { uri })
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).apply { if (Catalog.https(artwork)) setArtworkUri(Uri.parse(artwork)) }.build()).build()
     fun json() = JSONObject().put("id",id).put("title",title).put("artist",artist)
-        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent)
+        .put("uri",uri).put("album",album).put("favorite",favorite).put("lyrics",lyrics).put("plays",plays).put("recent",recent).put("artwork",artwork).put("downloadable",downloadable).put("offlineUri",offlineUri).put("videoId",videoId)
     companion object {
         fun from(o: JSONObject) = Song(o.getString("id"),o.getString("title"),o.optString("artist"),
             o.getString("uri"),o.optString("album"),o.optBoolean("favorite"),o.optString("lyrics"),
-            o.optInt("plays"),o.optLong("recent"))
+            o.optInt("plays"),o.optLong("recent"),o.optString("artwork"),o.optBoolean("downloadable"),o.optString("offlineUri"),o.optString("videoId"))
     }
 }
 data class Playlist(val id: String, val name: String, val tracks: List<String>) {
