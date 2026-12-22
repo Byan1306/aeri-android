@@ -71,6 +71,7 @@ pub fn lead(query: &str, signed_in: bool) -> anyhow::Result<String> {
     let query = query.trim();
     anyhow::ensure!(!query.is_empty(), "search query is empty");
     let api = api()?.clone();
+    let query = query.to_owned();
     let lead = crate::platform::runtime()?.block_on(async move {
         ytm::search_lead(&api, &query, signed_in).await
     })?;
