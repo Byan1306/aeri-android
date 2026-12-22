@@ -26,3 +26,15 @@ impl Decoder {
         self.source.by_ref().take(n).collect()
     }
 }
+
+impl Iterator for Decoder {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> { self.source.next() }
+}
+impl Source for Decoder {
+    fn current_span_len(&self) -> Option<usize> { self.source.current_span_len() }
+    fn channels(&self) -> rodio::ChannelCount { self.source.channels() }
+    fn sample_rate(&self) -> rodio::SampleRate { self.source.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
+    fn try_seek(&mut self, at: Duration) -> Result<(), rodio::source::SeekError> { self.source.try_seek(at) }
+}

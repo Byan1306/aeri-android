@@ -8,9 +8,9 @@ public final class NativeCore {
     static { System.loadLibrary("aeri_android"); }
     private NativeCore() {}
     public static void initialize(Context context) {
-        initializeNative(context.getApplicationContext().getFilesDir().getAbsolutePath(), Locale.getDefault().toLanguageTag());
+        initializeNative(context.getApplicationContext(), context.getApplicationContext().getFilesDir().getAbsolutePath(), Locale.getDefault().toLanguageTag());
     }
-    private static native void initializeNative(String directory, String language);
+    private static native void initializeNative(Context application, String directory, String language);
     public static native String themesJson();
     public static native String themeJson(String id);
     public static native long openDecoder(String appReadablePath, long durationMs);
@@ -23,4 +23,16 @@ public final class NativeCore {
     public static native void closeDecoder(long handle);
     /** Uses Aeri's original CSV/JSON export. Use an app-owned staging path for SAF export. */
     public static native void exportPlaylist(String path, String title, String id, String description, String originalTrackJson);
+    // Invoke these from a worker thread. The host must manage audio focus and lifecycle.
+    public static native void playFile(String appReadablePath, long durationMs);
+    private static native long playbackCommand(int command, long value);
+    public static void pause() { playbackCommand(0, 0); }
+    public static void resume() { playbackCommand(1, 0); }
+    public static void seekPlayback(long milliseconds) { playbackCommand(2, milliseconds); }
+    public static void stop() { playbackCommand(3, 0); }
+    /** 0 stopped/ended, 1 playing, 2 paused. Native device errors throw. */
+    public static long playbackStatus() { return playbackCommand(4, 0); }
+    public static void releaseOutput() { playbackCommand(5, 0); }
+    public static native void setPlaybackVolume(float volume);
+    public static native void setPlaybackEq(boolean enabled, float[] gains, boolean noClip);
 }

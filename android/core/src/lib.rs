@@ -17,3 +17,5 @@ pub mod theme;
 pub mod decode;
 pub mod dsp;
 #[cfg(target_os = "android")] mod jni_bridge;
+
+#[cfg(target_os = "android")] pub mod output;

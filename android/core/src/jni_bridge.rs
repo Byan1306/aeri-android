@@ -1,9 +1,10 @@
 use crate::{decode::Decoder, dsp::{Dsp, Parameters}};
-use jni::{JNIEnv, objects::{JClass, JFloatArray, JString}, sys::{jboolean, jfloatArray, jint, jlong, jlongArray, jstring}};
+use jni::{JNIEnv, objects::{GlobalRef, JClass, JFloatArray, JObject, JString}, sys::{jboolean, jfloat, jfloatArray, jint, jlong, jlongArray, jstring}};
 use std::{collections::HashMap, path::Path, sync::{Mutex, OnceLock, atomic::{AtomicI64, Ordering}}, time::Duration};
 
 struct Session { decoder: Decoder, params: Parameters, dsp: Dsp }
 static SESSIONS: OnceLock<Mutex<HashMap<i64, Session>>> = OnceLock::new();
+static APP: OnceLock<GlobalRef> = OnceLock::new();
 static NEXT: AtomicI64 = AtomicI64::new(1);
 fn sessions() -> &'static Mutex<HashMap<i64, Session>> { SESSIONS.get_or_init(Default::default) }
 fn call<T: Copy>(env: &mut JNIEnv, fallback: T, f: impl FnOnce(&mut JNIEnv) -> anyhow::Result<T>) -> T {
@@ -19,8 +20,15 @@ fn call<T: Copy>(env: &mut JNIEnv, fallback: T, f: impl FnOnce(&mut JNIEnv) -> a
 fn string(env: &mut JNIEnv, input: &JString) -> anyhow::Result<String> { Ok(env.get_string(input)?.into()) }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_initializeNative(mut env: JNIEnv, _: JClass, dir: JString, lang: JString) {
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_initializeNative(mut env: JNIEnv, _: JClass, app: JObject, dir: JString, lang: JString) {
     call(&mut env, (), |env| {
+        let vm = env.get_java_vm()?;
+        let context = env.new_global_ref(app)?;
+        APP.get_or_init(|| {
+            // Application context retained for the lifetime of the native library.
+            unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), context.as_obj().as_raw().cast()); }
+            context
+        });
         let dir = string(env, &dir)?;
         let lang = string(env, &lang)?;
         crate::platform::initialize(Path::new(&dir), (!lang.is_empty()).then_some(lang.as_str()))
@@ -126,5 +134,46 @@ pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_exportPlaylist(mut e
         let desc = string(env, &description)?;
         let tracks: Vec<crate::model::Track> = serde_json::from_str(&string(env, &tracks)?)?;
         crate::platform::export_playlist(Path::new(&path), &title, &id, (!desc.is_empty()).then_some(desc.as_str()), &tracks)
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_playFile(mut env: JNIEnv, _: JClass, path: JString, duration: jlong) {
+    call(&mut env, (), |env| {
+        anyhow::ensure!(APP.get().is_some(), "initialize first");
+        crate::output::play_file(string(env, &path)?.into(), duration.max(0) as u64)
+    });
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_playbackCommand(mut env: JNIEnv, _: JClass, command: jint, value: jlong) -> jlong {
+    call(&mut env, -1, |_| {
+        anyhow::ensure!(APP.get().is_some(), "initialize first");
+        match command {
+            0 => crate::output::pause()?,
+            1 => crate::output::resume()?,
+            2 => crate::output::seek(Duration::from_millis(value.max(0) as u64))?,
+            3 => crate::output::stop()?,
+            4 => return crate::output::status(),
+            5 => crate::output::release(),
+            _ => anyhow::bail!("unknown command"),
+        }
+        Ok(0)
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setPlaybackVolume(mut env: JNIEnv, _: JClass, value: jfloat) {
+    call(&mut env, (), |_| {
+        anyhow::ensure!(APP.get().is_some(), "initialize first");
+        crate::output::volume(value)
+    });
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_byan_aeri_compat_NativeCore_setPlaybackEq(mut env: JNIEnv, _: JClass, enabled: jboolean, gains: JFloatArray, no_clip: jboolean) {
+    call(&mut env, (), |env| {
+        anyhow::ensure!(APP.get().is_some(), "initialize first");
+        anyhow::ensure!(env.get_array_length(&gains)? == 10, "expected ten bands");
+        let mut values = [0.0f32; 10];
+        env.get_float_array_region(&gains, 0, &mut values)?;
+        crate::output::eq(enabled != 0, values, no_clip != 0)
     });
 }

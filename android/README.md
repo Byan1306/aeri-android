@@ -12,7 +12,7 @@ Build the Android library: `gradle -p android :compat:assembleDebug` with JDK 17
 The Java JNI API is in `compat/src/main/java/dev/byan/aeri/compat/NativeCore.java`.
 
 This is a compatibility library, not an installable app. It does not yet connect to
-the desktop backend, full library/history service, desktop egui UI, or Android audio
-output/MediaSession. Decoder input is a seekable, app-readable file; Android SAF
+the desktop backend, full library/history service, desktop egui UI, or Android MediaSession, audio focus and route recovery. Rodio/CPAL now has a native
+file playback adapter with the original mixer-side DSP, seek, pause, volume and EQ. Decoder input is a seekable, app-readable file; Android SAF
 descriptor adaptation and network input remain pending. The source and DSP are
 reused, not replaced. No builds or device tests were run during this implementation pass.
