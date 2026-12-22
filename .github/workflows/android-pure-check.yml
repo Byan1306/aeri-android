@@ -15,7 +15,10 @@ jobs:
       - name: Check Android compatibility crate on host
         run: cargo check --manifest-path android/core/Cargo.toml
       - name: Original Aeri search parser regression tests
-        run: cargo test --manifest-path android/core/Cargo.toml --lib ytm::tests:: -- --nocapture
+        run: |
+          cargo test --manifest-path android/core/Cargo.toml --lib ytm::tests:: -- --nocapture
+          cargo test --manifest-path android/core/Cargo.toml --lib appearance::tests:: -- --nocapture
+          cargo test --manifest-path android/core/Cargo.toml --lib remote_media::tests:: -- --nocapture
       - name: Live anonymous metadata search (four categories)
         run: cargo test --manifest-path android/core/Cargo.toml --test search_live -- --ignored --nocapture
   arm64:
