@@ -153,7 +153,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var speed by remember { mutableFloatStateOf(1f) }
     var loopA by remember { mutableLongStateOf(-1) }
     var loopB by remember { mutableLongStateOf(-1) }
-    var eqName by remember { mutableStateOf("off") }
+    var eqName by remember { mutableStateOf(EqSettings.read(context).first) }
     var sleepMinutes by remember { mutableIntStateOf(0) }
     val current=songs.find{it.id==currentId}?:SourcePlayback.song(currentId)
     LaunchedEffect(currentId){loopA=-1;loopB=-1}
@@ -929,9 +929,38 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "sleep"->AlertDialog(onDismissRequest={dialog=""},title={Text("Sleep timer")},text={Column{
                 listOf(0,15,30,60,120).forEach{minutes->TextButton(onClick={effect(SLEEP_COMMAND,Bundle().apply{putInt("minutes",minutes)}){sleepMinutes=minutes};dialog=""}){Text(if(minutes==0)"Disable" else "$minutes minutes")}}
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
-            "eq"->AlertDialog(onDismissRequest={dialog=""},title={Text("Equalizer")},text={Column{
-                listOf("off","flat","bass","treble","vocal").forEach{name->TextButton(onClick={effect(EQ_COMMAND,Bundle().apply{putString("preset",name)}){eqName=name};dialog=""}){Text(name.replaceFirstChar{it.uppercase()})}}
-            }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
+            "eq" -> {
+                var bands by remember { mutableStateOf(EqSettings.read(context).second) }
+                fun select(name: String, gains: FloatArray? = null) {
+                    effect(EQ_COMMAND, Bundle().apply {
+                        putString("preset", name)
+                        if (gains != null) putFloatArray("gains", gains)
+                    }) { eqName = name }
+                    dialog = ""
+                }
+                AlertDialog(onDismissRequest={dialog=""}, title={Text("Equalizer")}, text={
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        val presets = if (NativeCore.loaded) EqSettings.presets else EqSettings.presets.take(4)
+                        (listOf("off") + presets).chunked(2).forEach { row ->
+                            Row { row.forEach { name ->
+                                TextButton(onClick={select(name)}, modifier=Modifier.weight(1f)) {
+                                    Text(name.replaceFirstChar { it.uppercase() })
+                                }
+                            } }
+                        }
+                        if (NativeCore.loaded) {
+                            listOf("31.25","62.5","125","250","500","1k","2k","4k","8k","16k").forEachIndexed { i,hz ->
+                                Text("$hz Hz · ${bands[i]} dB")
+                                Slider(value=bands[i], onValueChange={ db ->
+                                    bands=bands.copyOf().apply { this[i]=db }
+                                }, valueRange=-12f..12f, steps=47)
+                            }
+                        }
+                    }
+                }, confirmButton={
+                    if (NativeCore.loaded) TextButton(onClick={select("custom",bands)}) { Text("Apply") }
+                }, dismissButton={TextButton(onClick={dialog=""}){Text("Close")}})
+            }
             "pair"->AlertDialog(onDismissRequest={desktopToken="";dialog=""},title={Text("Pair desktop bridge")},text={Column(Modifier.verticalScroll(rememberScrollState())){
                 Text("Enter one or both private addresses printed on your PC. For online access, connect both devices to the same private VPN. No port forwarding.")
                 OutlinedTextField(desktopAddress,{desktopAddress=it},label={Text("LAN HTTPS address (optional)")},singleLine=true)

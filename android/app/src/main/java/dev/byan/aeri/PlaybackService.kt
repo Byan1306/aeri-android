@@ -32,6 +32,7 @@ class PlaybackService : MediaSessionService() {
     private var loopEnd:Long=-1
     private var loopMediaId:String?=null
     private var eqPreset="off"
+    private val dsp = DesktopEq()
     private var statId:String?=null
     private var statHeard=0L
     private var statCounted=false
@@ -96,10 +97,16 @@ class PlaybackService : MediaSessionService() {
     }
     override fun onCreate() {
         super.onCreate()
-        val player=ExoPlayer.Builder(this).setMediaSourceFactory(AeriMediaSources(this)).build().apply {
+        if (NativeCore.loaded) {
+            val (name, gains) = EqSettings.read(this)
+            eqPreset = name
+            dsp.gains = gains
+        }
+        val player=ExoPlayer.Builder(this, MusicRenderers(this, dsp)).setMediaSourceFactory(AeriMediaSources(this)).build().apply {
             setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_LOCAL)
         }
         engine=player
         restoreQueue(player)
@@ -113,7 +120,7 @@ class PlaybackService : MediaSessionService() {
                 if(isPlaying)handler.postDelayed(statsTask,1000)
             }
             override fun onTimelineChanged(timeline:androidx.media3.common.Timeline,reason:Int){persistQueue(player)}
-            override fun onAudioSessionIdChanged(audioSessionId:Int){applyEq(eqPreset)}
+            override fun onAudioSessionIdChanged(audioSessionId:Int){if (!NativeCore.loaded) applyEq(eqPreset)}
             override fun onMediaItemTransition(mediaItem:MediaItem?,reason:Int){
                 statId=mediaItem?.mediaId;statHeard=0;statCounted=false;statClock=android.os.SystemClock.elapsedRealtime()
                 persistQueue(player)
@@ -150,7 +157,18 @@ class PlaybackService : MediaSessionService() {
                     }
                     EQ_COMMAND->{
                         val preset=args.getString("preset")?:"off"
-                        if(preset !in listOf("off","flat","bass","treble","vocal"))false else if(applyEq(preset)){eqPreset=preset;true}else false
+                        if (NativeCore.loaded) {
+                            val gains = EqSettings.curve(preset, args.getFloatArray("gains"))
+                            if (gains == null) false else {
+                                dsp.gains = gains
+                                eqPreset = preset
+                                EqSettings.save(this@PlaybackService, preset, gains)
+                                true
+                            }
+                        } else if (preset in listOf("off","flat","bass","treble","vocal") && applyEq(preset)) {
+                            eqPreset = preset
+                            true
+                        } else false
                     }
                     else->false
                 }
