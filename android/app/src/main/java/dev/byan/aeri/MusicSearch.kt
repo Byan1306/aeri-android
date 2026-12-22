@@ -17,6 +17,7 @@ internal object MusicSearch {
     data class Page(val query: String, val youtube: Boolean,
                     val audio: List<Song> = emptyList(), val videos: List<DesktopTrack> = emptyList(),
                     val next: String? = null)
+    class ProviderBusy : IOException()
     class HttpError(val status: Int) : IOException()
     private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS).build()
@@ -33,7 +34,7 @@ internal object MusicSearch {
                 addQueryParameter("generator","search")
                 addQueryParameter("gsrsearch","$query filetype:audio")
                 addQueryParameter("gsrnamespace","6")
-                addQueryParameter("gsrlimit","24")
+                addQueryParameter("gsrlimit","12")
                 addQueryParameter("prop","imageinfo")
                 addQueryParameter("iiprop","url|mime|extmetadata")
                 addQueryParameter("iiextmetadatafilter","LicenseShortName|Artist|Copyrighted")
@@ -89,6 +90,7 @@ internal object MusicSearch {
     internal fun decode(query: String, youtube: Boolean, bytes: ByteArray): Page {
         val format = if (youtube) NativeCore.Format.YOUTUBE else NativeCore.Format.COMMONS
         val page = NativeCore.page(format, bytes)
+        if (page.optBoolean("busy")) throw ProviderBusy()
         val tracks = page.getJSONArray("tracks")
         fun token(name: String) = if (page.isNull(name)) null else
             page.getString(name).takeIf { it.length in 1..1024 }
@@ -106,10 +108,18 @@ internal object MusicSearch {
     }
 
     suspend fun search(query: String, key: String?, cursor: String?): Page {
-        val bytes = fetch(request(query,key,cursor,Locale.getDefault()))
-        return withContext(Dispatchers.Default) {
-            val page = decode(query,key!=null,bytes)
-            page.copy(next=page.next?.takeUnless { it == cursor })
+        val request = request(query,key,cursor,Locale.getDefault())
+        suspend fun load(): Page {
+            val bytes = fetch(request)
+            return withContext(Dispatchers.Default) {
+                val page = decode(query,key!=null,bytes)
+                page.copy(next=page.next?.takeUnless { it == cursor })
+            }
+        }
+        return try { load() } catch (_: ProviderBusy) {
+            // Retry only explicit Commons overloads, never key/quota or permission errors.
+            kotlinx.coroutines.delay(3000)
+            load()
         }
     }
 }

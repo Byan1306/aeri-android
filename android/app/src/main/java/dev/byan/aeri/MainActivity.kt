@@ -192,6 +192,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 online=page
                 if(page.audio.isEmpty()&&page.videos.isEmpty())message="No eligible results on this page"
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:MusicSearch.ProviderBusy){message="Wikimedia Commons is busy. Try again later."}
             catch(e:MusicSearch.HttpError){message="Search failed (HTTP ${e.status})"}
             catch(_:Exception){message="Unable to load music. Check your connection and provider settings."}
             finally{busy=false}

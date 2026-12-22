@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 
 fn process(kind: i32, input: &[u8]) -> Option<Vec<u8>> {
     let root: Value = serde_json::from_slice(input).ok()?;
+    if kind == 1 && root["error"]["code"] == "cirrussearch-too-busy-error" {
+        return serde_json::to_vec(&json!({"busy":true})).ok();
+    }
     if !root.is_object() || root.get("error").is_some() {
         return None;
     }
@@ -73,4 +76,12 @@ fn data_api_and_bad_input() {
     assert_eq!(out["continuation"], "two");
     assert!(process(2, b"{}").is_none());
     assert!(process(1, b"invalid").is_none());
+}
+
+#[test]
+fn commons_busy_is_distinct_from_empty_and_unknown_error() {
+    let busy = br#"{"error":{"code":"cirrussearch-too-busy-error"}}"#;
+    assert_eq!(process(1, busy).unwrap(), br#"{"busy":true}"#);
+    assert!(process(2, busy).is_none());
+    assert!(process(1, br#"{"error":{"code":"other"}}"#).is_none());
 }

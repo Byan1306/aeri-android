@@ -32,3 +32,6 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 - a2c8af7 · [Actions 50981465618](https://github.com/Byan1306/aeri-android/actions/runs/50981465618) adds release validation. 9c9e71f passed all six jobs.
 - 🟢 Live protocol smoke tests from a separate client. A disposable Cloudflare library accepted a create/read/update, rejected a stale write with 412, retained the newer blob and was deleted (204 followed by 404). The live Jam relay delivered state and ticks on two joins to a temporary room, then received end. Neither test used personal data.
 - 🟡 Android host now publishes occurrence IDs and fallback owner maps, limits waiting requests to five per guest and sends fewer ticks when idle. Verify with JamReconnectTest, then desktop and phone together. Guest seek controls use ten-second increments.
+
+- 82ed83d · [Actions 50981919298](https://github.com/Byan1306/aeri-android/actions/runs/50981919298) queue metadata. 1c46d25 passed all 6 jobs and 19 instrumented tests.
+- Commons intermittently returned HTTP 200 with cirrussearch-too-busy-error. Use 12 rows, one cancellable delayed retry and a provider-specific message. Nine Rust tests and strict Clippy passed. Recheck with bash android/scripts/smoke-music.sh on Linux with JDK 17+, curl, Python 3, Rust and ffprobe.

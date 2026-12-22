@@ -17,6 +17,9 @@ class MusicEngineTest {
         assertFalse(youtube.url.toString().contains("test-only-key"))
         val commons = MusicSearch.request(query,null,"24",locale)
         assertEquals("24",commons.url.queryParameter("gsroffset"))
+        assertEquals("12",commons.url.queryParameter("gsrlimit"))
+        val error="""{"error":{"code":"cirrussearch-too-busy-error"}}"""
+        assertTrue(runCatching{MusicSearch.decode("test",false,error.toByteArray())}.exceptionOrNull() is MusicSearch.ProviderBusy)
         assertNull(commons.header("X-Goog-Api-Key"))
     }
 
