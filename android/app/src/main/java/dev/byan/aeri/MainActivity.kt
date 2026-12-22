@@ -91,7 +91,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var panel by remember { mutableIntStateOf(0) }
     var listId by remember { mutableStateOf<String?>(null) }
     var online by remember { mutableStateOf<MusicSearch.Page?>(null) }
-    var embedded by remember { mutableStateOf<VideoLink?>(null) }
     var sourceAddress by remember { mutableStateOf("") }
     var youtubeKey by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -115,13 +114,8 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var desktopFingerprint by remember { mutableStateOf("") }
     var desktopToken by remember { mutableStateOf("") }
     var catalogUrl by remember { mutableStateOf("") }
-    var jamendoId by remember { mutableStateOf("") }
-    var jamendoResults by remember { mutableStateOf<List<Song>>(emptyList()) }
     var desktopResults by remember { mutableStateOf<List<DesktopTrack>>(emptyList()) }
     var desktopQuery by remember { mutableStateOf("") }
-    var jamendoOffset by remember { mutableIntStateOf(0) }
-    var jamendoQuery by remember { mutableStateOf("") }
-    var jamendoMore by remember { mutableStateOf(false) }
     var syncBusy by remember { mutableStateOf(false) }
     var jam by remember { mutableStateOf<JamClient?>(null) }
     var jamAddress by remember { mutableStateOf("wss://jam.aerimusic.app") }
@@ -181,11 +175,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             finally{busy=false}
         }
     }
-    fun searchOnline(youtube:Boolean, more:Boolean=false) {
+    fun searchOnline(more:Boolean=false) {
         val old=online
         val query=if(more)old?.query?:return else search.trim()
         if(query.length !in 1..200 || busy)return
-        val key=if(youtube)youtubeKey.trim() else null
+        val key=youtubeKey.trim().takeIf { it.isNotEmpty() } ?: return
         val cursor=if(more)old?.next?:return else null
         scope.launch {
             busy=true
@@ -194,7 +188,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 online=page
                 if(page.audio.isEmpty()&&page.videos.isEmpty())message="No eligible results on this page"
             }catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(_:MusicSearch.ProviderBusy){message="Wikimedia Commons is busy. Try again later."}
             catch(e:MusicSearch.HttpError){message="Search failed (HTTP ${e.status})"}
             catch(_:Exception){message="Unable to load music. Check your connection and provider settings."}
             finally{busy=false}
@@ -222,27 +215,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             catch(e:kotlinx.coroutines.CancellationException){throw e}
             catch(e:Exception){message=e.message?:"PC queue request failed"}
         }
-    }
-    fun searchJamendo(more:Boolean=false){
-        if(jamendoId.isBlank()){dialog="jamendo";return}
-        val requested=if(more)jamendoQuery else search.trim()
-        val offset=if(more)jamendoOffset+30 else 0
-        scope.launch{
-            busy=true
-            try{
-                val found=withContext(Dispatchers.IO){Jamendo.search(jamendoId,requested,offset)}
-                jamendoResults=if(more)(jamendoResults+found).distinctBy{it.id}else found
-                jamendoOffset=offset;jamendoQuery=requested;jamendoMore=found.size==30
-                if(found.isEmpty())message="No more Jamendo tracks"
-            }catch(e:kotlinx.coroutines.CancellationException){throw e}
-            catch(e:Exception){message=e.message?:"Jamendo unavailable"}
-            finally{busy=false}
-        }
-    }
-    fun saveOnline(track:Song):Song {
-        val existing=songs.find{it.id==track.id}
-        val merged=existing?.let{track.copy(favorite=it.favorite,plays=it.plays,recent=it.recent,offlineUri=it.offlineUri,lyrics=track.lyrics.ifBlank{it.lyrics})}?:track
-        songs=(songs.filterNot{it.id==track.id}+merged);save();return merged
     }
     suspend fun syncLibrary(notify:Boolean=true){
         val client=desktop?:return
@@ -405,25 +377,20 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
         p.setMediaItems(tracks.map{it.item()},tracks.indexOfFirst{it.id==track.id},0)
         p.prepare();p.play()
     }
-    fun openVideo(link:VideoLink, preferLibrary:Boolean=true){
+    fun playMatch(link:VideoLink){
         val controller=player
         if(controller==null){message="Playback service is connecting";return}
         if(jam!=null && !jamRoom.isHost){message="Leave Jam before starting separate playback";return}
-        val local=if(preferLibrary)link.authorized(songs) else null
+        val local=link.authorized(songs)
         followDesktop=false
         if(local!=null){
             controller.setMediaItem(local.item(),link.seconds*1000L)
             controller.prepare()
             controller.play()
         }else{
-            if(android.webkit.WebView.getCurrentWebViewPackage()==null){
-                message="Android System WebView is unavailable";return
-            }
-            controller.pause()
-            embedded=link
+            message="No authorized audio in your library matches this link"
         }
     }
-    LaunchedEffect(playing){if(playing)embedded=null}
     DisposableEffect(player) {
         fun refresh() {
             if(player!=null){
@@ -573,7 +540,6 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     LaunchedEffect(message){if(message.isNotBlank()){snackbar.showSnackbar(message);message=""}}
     BackHandler(full||listId!=null){if(full)full=false else listId=null}
     MaterialTheme(colorScheme=darkColorScheme(primary=accent,background=Night,surface=Surface,onSurface=Color.White,onBackground=Color.White,secondary=Soft)){
-        embedded?.let { link->EmbeddedPlayer(link){embedded=null} }
         Scaffold(containerColor=Night,snackbarHost={SnackbarHost(snackbar)},bottomBar={
             if(!full) Column{
                 current?.let{s->
@@ -676,35 +642,24 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                         1->{
                             item{OutlinedTextField(value=search,onValueChange={search=it},leadingIcon={Icon(Icons.Filled.Search,null)},placeholder={Text("Song, artist or YouTube link")},modifier=Modifier.fillMaxWidth(),singleLine=true)}
                             item{
-                                Button(onClick={searchOnline(false)},enabled=!busy&&search.trim().length in 1..200){Text("Search open audio")}
-                                Text("Wikimedia Commons · CC0 and public domain · plays in Aeri",color=Soft,fontSize=12.sp)
                                 OutlinedButton(onClick={
                                     val link=VideoLink.parse(search.trim())
-                                    if(link!=null)openVideo(link) else message="Paste a YouTube song link or video ID above"
+                                    if(link!=null)playMatch(link) else message="Paste a YouTube song link or video ID above"
                                 },enabled=search.isNotBlank()&&!busy){Text("Play link in Aeri")}
-                                Text("Paste a YouTube or YouTube Music link above. Videos play here while visible.",color=Soft,fontSize=12.sp)
+                                Text("Links play matching audio from your library.",color=Soft,fontSize=12.sp)
                                 TextButton(onClick={dialog="youtube"},enabled=!busy){Text("Search YouTube videos")}
                             }
                             online?.let { page->
-                                item{Section((if(page.youtube)"YouTube" else "Wikimedia Commons")+" · "+page.query)}
-                                items(page.audio){track->SongRow(track,accent,onPlay={
-                                    val local=saveOnline(track);play(local,listOf(local))
-                                },onMenu={editSong=saveOnline(track);dialog="song"})}
+                                item{Section("YouTube · "+page.query)}
                                 items(page.videos){video->
-                                    TextButton(onClick={openVideo(VideoLink(video.id),false)}){
-                                        Text("▶ ${video.title} · ${video.artist}")
+                                    TextButton(onClick={playMatch(VideoLink(video.id))}){
+                                        Text("${video.title} · ${video.artist}")
                                     }
                                 }
-                                if(page.next!=null)item{OutlinedButton(onClick={searchOnline(page.youtube,true)},enabled=!busy){Text("Next page")}}
+                                if(page.next!=null)item{OutlinedButton(onClick={searchOnline(true)},enabled=!busy){Text("Next page")}}
                             }
                             item{OutlinedButton(onClick={dialog="source"},enabled=player!=null&&!busy&&jam==null){Text("Search an Aeri PC source")}}
                             item{OutlinedButton(onClick={dialog="catalog"},enabled=!busy){Text("Connect online catalog")}}
-                            item{
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                    Button(onClick={searchJamendo()},enabled=!busy){Text("Search Jamendo")}
-                                    TextButton(onClick={dialog="jamendo"}){Text("Configure")}
-                                }
-                            }
                             item{
                                 OutlinedButton(onClick={searchDesktop()},enabled=!busy&&search.isNotBlank()){
                                     Text("Search Aeri PC catalog")
@@ -719,18 +674,13 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                             Text(track.title,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                                             Text(track.artist,color=Soft,fontSize=13.sp)
                                             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                                                TextButton(onClick={openVideo(VideoLink(track.id))}){Text("Play in Aeri")}
+                                                TextButton(onClick={playMatch(VideoLink(track.id))}){Text("Play in Aeri")}
                                                 TextButton(onClick={queueDesktop(track)},enabled=desktop!=null){Text("Add to PC queue")}
                                             }
                                             TextButton(onClick={queueDesktop(track,true)},enabled=desktop!=null){Text("Play next on PC")}
                                         }
                                     }
                                 }
-                            }
-                            if(jamendoResults.isNotEmpty()){
-                                item{Section("Jamendo · $jamendoQuery")}
-                                items(jamendoResults){track->SongRow(track,accent,onPlay={val local=saveOnline(track);play(local,listOf(local))},onMenu={editSong=saveOnline(track);dialog="song"})}
-                                if(jamendoMore)item{TextButton(onClick={searchJamendo(true)},enabled=!busy){Text("More results")}}
                             }
                             item{Section("From your library")}
                             val results=songs.filter{("${it.title} ${it.artist} ${it.album}").contains(search,true)}
@@ -981,16 +931,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                 }else message="Leave Jam and reconnect to the player to use this source"
             }
             "youtube"->AlertDialog(onDismissRequest={dialog=""},title={Text("YouTube music videos")},text={Column{
-                Text("Use your YouTube Data API key for this session. Play eligible videos inside Aeri. Pasting a link requires no API key.")
+                Text("Use your YouTube Data API key for this session. Results play only when matched to authorized audio in your library.")
                 OutlinedTextField(youtubeKey,{youtubeKey=it.take(128)},singleLine=true,label={Text("API key")},
                     visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation())
-            }},confirmButton={TextButton(enabled=search.trim().length in 1..200&&youtubeKey.trim().matches(Regex("[A-Za-z0-9_-]{10,128}")),onClick={dialog="";searchOnline(true)}){Text("Search")}},
+            }},confirmButton={TextButton(enabled=search.trim().length in 1..200&&youtubeKey.trim().matches(Regex("[A-Za-z0-9_-]{10,128}")),onClick={dialog="";searchOnline()}){Text("Search")}},
                 dismissButton={TextButton(onClick={youtubeKey="";if(online?.youtube==true)online=null;dialog=""}){Text("Clear key")}})
-            "jamendo"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect Jamendo")},text={Column{
-                Text("Enter your developer client ID. It stays in this session and is not included in library backups.")
-                OutlinedTextField(jamendoId,{jamendoId=it},label={Text("Client ID")},singleLine=true)
-                TextButton(onClick={context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://developer.jamendo.com/")))}){Text("Get a Jamendo client ID")}
-            }},confirmButton={TextButton(enabled=jamendoId.matches(Regex("[A-Za-z0-9_-]{4,128}")),onClick={dialog="";searchJamendo()}){Text("Connect")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "catalog"->AlertDialog(onDismissRequest={dialog=""},title={Text("Connect music catalog")},text={Column{
                 Text("Enter a HTTPS JSON catalog from a provider that permits direct audio playback. Tracks are added to your library.")
                 OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("Catalog URL")},singleLine=true)
