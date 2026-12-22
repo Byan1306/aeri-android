@@ -14,6 +14,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.resume
 
 internal object MusicSearch {
+    const val USER_AGENT = "AeriAndroid/0.1 (https://github.com/Byan1306/aeri-android)"
     data class Page(val query: String, val youtube: Boolean,
                     val audio: List<Song> = emptyList(), val videos: List<DesktopTrack> = emptyList(),
                     val next: String? = null)
@@ -25,7 +26,7 @@ internal object MusicSearch {
     internal fun request(query: String, key: String?, cursor: String?, locale: Locale): Request {
         require(query.isNotBlank() && query.length <= 200)
         val request = Request.Builder().header("Accept", "application/json")
-            .header("User-Agent", "AeriAndroid/0.1 (https://github.com/Byan1306/aeri-android)")
+            .header("User-Agent", USER_AGENT)
         val url = if (key == null) {
             "https://commons.wikimedia.org/w/api.php".toHttpUrl().newBuilder().apply {
                 addQueryParameter("action","query")

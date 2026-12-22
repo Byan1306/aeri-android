@@ -11,6 +11,11 @@ on:
       - 'src/ytdlp.rs'
       - '.github/workflows/android-build.yml'
   workflow_dispatch:
+    inputs:
+      live_audio:
+        description: Play a six-second public-domain recording over HTTPS on the emulator
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -159,7 +164,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle -p android --no-daemon :app:connectedDebugAndroidTest
+          script: gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.aeriLive=${{ inputs.live_audio == true || contains(github.event.head_commit.message, '[live audio]') }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

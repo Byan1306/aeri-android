@@ -101,7 +101,8 @@ internal object SourceHttp {
     private val metadata = client.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
 
     suspend fun json(url: String): JSONObject {
-        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        val request = Request.Builder().url(url).header("Accept", "application/json")
+            .header("User-Agent", MusicSearch.USER_AGENT).build()
         return JSONObject(MusicSearch.fetch(request, metadata).toString(Charsets.UTF_8))
     }
 }

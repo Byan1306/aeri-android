@@ -20,7 +20,7 @@ internal object SourcePlayback {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class AeriMediaSources(
     context: Context,
-    private val upstream: DataSource.Factory = OkHttpDataSource.Factory(SourceHttp.client),
+    private val upstream: DataSource.Factory = OkHttpDataSource.Factory(SourceHttp.client).setUserAgent(MusicSearch.USER_AGENT),
     private val regular: MediaSource.Factory = DefaultMediaSourceFactory(context)
 ) : MediaSource.Factory by regular {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
