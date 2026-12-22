@@ -108,7 +108,7 @@ pub mod android {
                 buffer_size: cpal::BufferSize::Default,
             };
             let stream = device.build_output_stream(
-                &config,
+                config,
                 move |output: &mut [f32], _| {
                     if state.paused.load(Ordering::Acquire) || state.stopped.load(Ordering::Acquire) {
                         output.fill(0.0);
