@@ -15,7 +15,11 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::units::{Time, TimeBase};
 use symphonia::default::formats::{MkvReader, OggReader};
 
+#[cfg(not(aeri_mobile_core))]
 use crate::stream::StreamReader;
+
+trait SeekReader: Read + Seek + Send + Sync {}
+impl<T: Read + Seek + Send + Sync> SeekReader for T {}
 
 /// Opus always decodes at 48 kHz.
 const RATE: u32 = 48_000;
@@ -55,7 +59,7 @@ impl Tail {
 
 /// The buffer as a Symphonia source: seekable, with its full length known.
 struct Media {
-    reader: StreamReader,
+    reader: Box<dyn SeekReader>,
     len: u64,
     pos: u64,
     tail: Arc<Mutex<Tail>>,
@@ -120,8 +124,23 @@ impl OpusSource {
     /// Reads the WebM header and its seek index (YouTube puts both at the start), so
     /// it opens after the first block whether or not it'll be seeked. An Ogg file is
     /// whole already (a download).
+    #[cfg(not(aeri_mobile_core))]
     pub fn new(mut reader: StreamReader, len: u64, duration_ms: u64) -> anyhow::Result<Self> {
         let webm = !reader.block_at(0)?.starts_with(b"OggS");
+        Self::open(Box::new(reader), len, duration_ms, webm)
+    }
+
+    /// The same decoder, with an already-open seekable local file or descriptor.
+    pub fn from_reader(mut reader: impl Read + Seek + Send + Sync + 'static, len: u64, duration_ms: u64) -> anyhow::Result<Self> {
+        reader.seek(SeekFrom::Start(0))?;
+        let mut magic = [0; 4];
+        reader.read_exact(&mut magic)?;
+        reader.seek(SeekFrom::Start(0))?;
+        anyhow::ensure!(&magic == b"OggS" || magic == [0x1a, 0x45, 0xdf, 0xa3], "not an Ogg or Matroska file");
+        Self::open(Box::new(reader), len, duration_ms, &magic != b"OggS")
+    }
+
+    fn open(reader: Box<dyn SeekReader>, len: u64, duration_ms: u64, webm: bool) -> anyhow::Result<Self> {
         let tail = Arc::new(Mutex::new(Tail::new(len)));
         let mss = MediaSourceStream::new(Box::new(Media { reader, len, pos: 0, tail: tail.clone() }), Default::default());
         let format: Box<dyn FormatReader> = match webm {
@@ -405,7 +424,7 @@ fn packet_frames(packet: &[u8]) -> u64 {
     frame * frames
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(aeri_mobile_core)))]
 mod tests {
     use super::discard_padding_frames;
     use std::time::{Duration, Instant};

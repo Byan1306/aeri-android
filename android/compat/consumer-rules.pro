@@ -1,0 +1,1 @@
+-keep class dev.byan.aeri.compat.NativeCore { *; }

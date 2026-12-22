@@ -359,7 +359,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        walk(&std::path::Path::new(env!("AERI_SOURCE_ROOT")).join("src"), &mut out);
         // The Song info pickers construct their IDs from the offered service codes.
         out.extend(crate::locale::LANGUAGES.iter().map(|l| (format!("content-language-{}", l.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));
         out.extend(crate::locale::COUNTRIES.iter().map(|c| (format!("content-country-{}", c.0.to_ascii_lowercase()), "src/locale.rs".to_owned())));
@@ -368,7 +368,7 @@ mod tests {
 
     /// The ids a language's files define.
     fn defined_ids(lang: &str) -> Vec<String> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales").join(lang);
+        let dir = std::path::Path::new(env!("AERI_SOURCE_ROOT")).join("locales").join(lang);
         let mut ids = Vec::new();
         for e in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).flatten() {
             let src = std::fs::read_to_string(e.path()).unwrap();
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn every_languages_files_read_as_written() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+        let root = std::path::Path::new(env!("AERI_SOURCE_ROOT")).join("locales");
         for lang in std::fs::read_dir(&root).unwrap().flatten() {
             for file in std::fs::read_dir(lang.path()).unwrap().flatten() {
                 let src = std::fs::read_to_string(file.path()).unwrap();

@@ -7,5 +7,9 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android26-c
 export CC_aarch64_linux_android="$BIN/aarch64-linux-android26-clang"
 export CXX_aarch64_linux_android="$BIN/aarch64-linux-android26-clang++"
 export AR_aarch64_linux_android="$BIN/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_DIR="$PWD/android/core/target"
 rustup target add aarch64-linux-android
-cargo build --target aarch64-linux-android --release
+cargo build --manifest-path android/core/Cargo.toml --target aarch64-linux-android --release
+mkdir -p android/compat/src/main/jniLibs/arm64-v8a
+cp android/core/target/aarch64-linux-android/release/libaeri_android.so android/compat/src/main/jniLibs/arm64-v8a/

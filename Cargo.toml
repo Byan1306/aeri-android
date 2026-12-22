@@ -134,7 +134,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # The tray icon on Windows and macOS.
 tray-icon = "0.26.1"
 
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). The version rodio plays through, so
 # there's one cpal in the app; no older than 0.18.2, for its fixed macOS tap (cpal#1123).
 cpal = "0.18.2"

@@ -1,5 +1,10 @@
 // Embed the app icon into the Windows executable (Explorer, taskbar, shortcuts).
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(aeri_mobile_core)");
+    println!("cargo:rustc-env=AERI_SOURCE_ROOT={}", source_root().display());
+    if !std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales").is_dir() {
+        println!("cargo:rustc-cfg=aeri_mobile_core");
+    }
     println!("cargo:rerun-if-changed=assets/icon/icon.ico");
     theme_covers();
     theme_presets();
@@ -63,7 +68,7 @@ fn lastfm_key() {
 
 // Embed every theme (assets/themes/presets/<id>.json) as a table of id and text.
 fn theme_presets() {
-    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets/themes/presets");
+    let dir = source_root().join("assets/themes/presets");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut entries: Vec<_> = std::fs::read_dir(&dir)
         .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect())
@@ -82,7 +87,7 @@ fn theme_presets() {
 // Embed every theme preset's cover thumbnail (assets/themes/covers/<id>.jpg) as a
 // table the settings page looks up by preset id.
 fn theme_covers() {
-    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets/themes/covers");
+    let dir = source_root().join("assets/themes/covers");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut entries: Vec<_> = std::fs::read_dir(&dir)
         .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jpg")).collect())
@@ -100,7 +105,7 @@ fn theme_covers() {
 // Embed every language's files (locales/<lang>/*.ftl) as a table of language and texts.
 // src/i18n.rs reads only the ones a run shows.
 fn locales() {
-    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
+    let dir = source_root().join("locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut langs: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
     langs.sort();
@@ -118,4 +123,11 @@ fn locales() {
     }
     out += "]\n";
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("locales.rs"), out).unwrap();
+}
+
+fn source_root() -> std::path::PathBuf {
+    let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    if manifest.join("locales").is_dir() { manifest } else {
+        manifest.join("../..").canonicalize().expect("Aeri source root")
+    }
 }

@@ -337,3 +337,6 @@ pub struct Chip {
     pub params: Option<String>,
     pub selected: bool,
 }
+
+/// Canonical playlist ID used by Aeri when sharing or exporting a podcast show.
+pub fn playlist_id(id: &str) -> &str { id.strip_prefix("MPSP").unwrap_or(id) }

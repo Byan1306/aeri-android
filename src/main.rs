@@ -61,6 +61,7 @@ mod occluded;
 mod open;
 mod opus;
 mod playlist_export;
+mod playlist_file;
 mod preset;
 mod recognize;
 mod remote;
