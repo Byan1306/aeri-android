@@ -5,3 +5,8 @@ local.properties
 *.keystore
 __pycache__/
 *.pem
+
+core/target/
+app/src/main/jniLibs/
+cloud/*.sqlite3
+cloud/.wrangler/

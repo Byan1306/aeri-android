@@ -1,0 +1,14 @@
+name = "aeri-library-sync"
+main = "worker.mjs"
+compatibility_date = "2026-12-21"
+
+[vars]
+MAX_GROUPS = "1000"
+
+[[durable_objects.bindings]]
+name = "CLOUD_STORE"
+class_name = "CloudStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CloudStore"]

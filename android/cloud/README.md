@@ -1,0 +1,23 @@
+# Encrypted cloud library — development deployment
+
+This stores only encrypted portable metadata (not audio), independently of the user's PC. Each library group uses a random 256-bit key generated on the first device. Keep this key private and backed up; it is not a password and the service cannot recover it. Share Jam room codes with friends, never the private library key. The AES-GCM format and separate derived bearer credential are identical in Android and the PC bridge. Updates require the current ETag; conflicting writes fail without blind overwrite. Deleting the cloud copy does not delete the local libraries.
+
+## Suggested beta deployment: Cloudflare Workers
+The worker has a SQLite-backed Durable Object and the same protocol as the Python server. It is not yet deployed. In your own Cloudflare account, create a Workers project and deploy from this directory using Wrangler after login:
+```sh
+npx wrangler login
+npx wrangler deploy
+```
+Do not paste account tokens into chat or a public repository. Set the resulting HTTPS URL as `AERI_CLOUD_URL` when building Android to preconfigure it for all users; development builds also allow an HTTPS URL in Settings. Configure edge rate limits, monitoring, quotas and a privacy/deletion policy before opening to public users. The current adapter is a bounded beta (1000 library groups, 700 KiB plaintext per group); free-tier limits and costs depend on hosting and use. A real deployed interoperability and security test is required.
+
+## Alternative: self-hosted server
+
+Run `python server.py --db /private/aeri-cloud.sqlite3` on a persistent host. It binds loopback only; configure a trusted HTTPS reverse proxy on that host with TLS, request/body/rate limits and persistent disk backup. The Python API and Worker share the same wire format. Do not expose plain HTTP.
+
+## Tests and PC pairing
+
+Run `python -m unittest -v` and `node --test worker.test.mjs`. Tests exercise authentication, size/quota, concurrent revision checks and deletion with local/fake storage. They do not verify a live deployed Worker.
+
+Start the paired PC bridge with `--cloud-url https://YOUR-SERVER` and enter the same private key when prompted. It synchronizes the portable PC library every two minutes; it is not a direct edit to the original YouTube Music account. On Android, enter the same address and key in Settings → Cloud library. Turn on optional foreground auto-sync or tap Sync now. You can sync when the PC is offline, provided the server is reachable.
+
+The beta merges additions, playlist membership, favorites and maximum play totals. Removal/unlike propagation and playlist order reconciliation are not yet supported. Actual account login, music streaming and Jam use separate mechanisms.

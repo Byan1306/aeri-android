@@ -53,6 +53,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,6 +119,19 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     var jamendoQuery by remember { mutableStateOf("") }
     var jamendoMore by remember { mutableStateOf(false) }
     var syncBusy by remember { mutableStateOf(false) }
+    var jam by remember { mutableStateOf<JamClient?>(null) }
+    var jamAddress by remember { mutableStateOf("wss://jam.aerimusic.app") }
+    var jamName by remember { mutableStateOf("") }
+    var jamCode by remember { mutableStateOf("") }
+    val emptyJam=remember{ kotlinx.coroutines.flow.MutableStateFlow(JamRoom(status="Not connected")) }
+    val jamRoom by (jam?.room?:emptyJam).collectAsState()
+    var cloud by remember { mutableStateOf<CloudLibrary?>(null) }
+    var cloudAddress by remember { mutableStateOf(context.getString(dev.byan.aeri.R.string.cloud_server_url)) }
+    var cloudKey by remember { mutableStateOf("") }
+    var showCloudKey by remember { mutableStateOf(false) }
+    var cloudAuto by remember { mutableStateOf(false) }
+    var cloudBusy by remember { mutableStateOf(false) }
+    var cloudStatus by remember { mutableStateOf("") }
     val scope=rememberCoroutineScope()
     val prefs=remember { context.getSharedPreferences("appearance",0) }
     var palette by remember { mutableIntStateOf(prefs.getInt("palette",0)) }
@@ -231,6 +245,110 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             if(desktop===client){syncStatus=e.message?:"Library sync failed";if(notify)message=syncStatus}
         }
         finally{syncBusy=false}
+    }
+    fun connectJam(create:Boolean){
+        val code=if(create)JamWire.newCode()else JamWire.normalize(jamCode)
+        if(code==null){message="Invalid Jam code";return}
+        runCatching{JamClient(jamAddress,code,jamName,create)}.onSuccess{
+            jam?.close();followDesktop=false;jam=it;jamCode=code;dialog=""
+        }.onFailure{message=it.message?:"Cannot join Jam"}
+    }
+    fun hostTracks(p:MediaController):List<Pair<Int,Song>> =
+        List(minOf(p.mediaItemCount,200)){i->i to songs.find{it.id==p.getMediaItemAt(i).mediaId}}
+            .mapNotNull{(index,track)->track?.takeIf{DesktopCatalog.validId(it.videoId)}?.let{index to it}}
+    DisposableEffect(jam){
+        val connection=jam
+        onDispose{connection?.close()}
+    }
+    LaunchedEffect(jam,player,lifecycleOwner){
+        val connection=jam?:return@LaunchedEffect
+        val p=player?:return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            try{
+                connection.room.collect{room->
+                    if(room.isHost)return@collect
+                    if(!room.connected){p.pause();return@collect}
+                    val tick=room.tick?:return@collect
+                    val song=songs.find{it.videoId==tick.id&&DesktopCatalog.validId(it.videoId)}
+                    if(song==null){p.pause();return@collect}
+                    val target=tick.target()
+                    if(p.currentMediaItem?.mediaId!=song.id){p.setMediaItem(song.item(),target);p.prepare()}
+                    else if(kotlin.math.abs(p.currentPosition-target)>2500)p.seekTo(target)
+                    p.setPlaybackSpeed(1f)
+                    if(tick.playing)p.play()else p.pause()
+                }
+            }finally{if(!connection.room.value.isHost)runCatching{p.pause()}}
+        }
+    }
+    LaunchedEffect(jam,player,lifecycleOwner){
+        val conn=jam?:return@LaunchedEffect
+        val p=player?:return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            var previous=""
+            try{
+                while(true){
+                    if(conn.room.value.isHost){
+                        val list=hostTracks(p)
+                        val i=list.indexOfFirst{it.first==p.currentMediaItemIndex}
+                        val current=list.getOrNull(i)?.second
+                        val tracks=if(current==null)emptyList()else list.map{it.second}
+                        val vid=current?.videoId.orEmpty()
+                        val playingNow=current!=null&&p.isPlaying
+                        val signature=tracks.joinToString(","){it.videoId}+"|$i|$vid|$playingNow"
+                        conn.hostState(tracks,i,vid,if(current==null)0 else p.currentPosition,playingNow,signature!=previous)
+                        previous=signature
+                    }else previous=""
+                    delay(2000)
+                }
+            }finally{
+                if(conn.room.value.isHost)runCatching{
+                    p.pause()
+                    val list=hostTracks(p);val i=list.indexOfFirst{it.first==p.currentMediaItemIndex}
+                    val current=list.getOrNull(i)?.second
+                    conn.hostState(if(current==null)emptyList()else list.map{it.second},i,current?.videoId.orEmpty(),p.currentPosition,false,true)
+                }
+            }
+        }
+    }
+    LaunchedEffect(jam,player,lifecycleOwner){
+        val conn=jam?:return@LaunchedEffect
+        val p=player?:return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            conn.requests.collect{cmd->
+                val room=conn.room.value
+                if(!room.isHost)return@collect
+                val kind=cmd.optString("k")
+                if(kind in listOf("add","next")){
+                    if(!room.allowQueue)return@collect
+                    val song=songs.find{it.videoId==cmd.optJSONObject("track")?.optString("id")&&DesktopCatalog.validId(it.videoId)}
+                    if(song==null){message="Jam request unavailable in your authorized library";return@collect}
+                    if(kind=="next")p.addMediaItem((p.currentMediaItemIndex+1).coerceIn(0,p.mediaItemCount),song.item())else p.addMediaItem(song.item())
+                }else if(room.control)when(kind){
+                    "toggle"->if(p.isPlaying)p.pause()else p.play()
+                    "skip"->p.seekToNextMediaItem()
+                    "prev"->p.seekToPreviousMediaItem()
+                    "seek"->p.seekTo(cmd.optLong("pos").coerceIn(0L,p.duration.takeIf{it>0}?:86_400_000L))
+                    "jump"->hostTracks(p).getOrNull(cmd.optInt("index",-1))?.let{p.seekTo(it.first,0)}
+                    else->Unit
+                }
+            }
+        }
+    }
+    suspend fun syncCloud(notify:Boolean=true){
+        val client=cloud?:return
+        if(cloudBusy)return
+        cloudBusy=true
+        try{
+            val snapshot=LibrarySnapshot(songs,playlists)
+            val result=withContext(Dispatchers.IO){client.sync(snapshot)}
+            if(cloud!==client)return
+            val merged=PortableLibrary.merge(LibrarySnapshot(songs,playlists),result)
+            songs=merged.songs;playlists=merged.playlists;save()
+            cloudStatus="Encrypted cloud library synced"
+            if(notify)message=cloudStatus
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(e:Exception){if(cloud===client){cloudStatus=e.message?:"Cloud sync failed";if(notify)message=cloudStatus}}
+        finally{cloudBusy=false}
     }
     fun play(track:Song, from:List<Song> = songs){
         val p=player?:return
@@ -352,6 +470,11 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
     LaunchedEffect(desktop,autoSync,lifecycleOwner){
         if(desktop!=null&&autoSync)lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             while(true){syncLibrary(false);delay(60000L)}
+        }
+    }
+    LaunchedEffect(cloud,cloudAuto,lifecycleOwner){
+        if(cloud!=null&&cloudAuto)lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
+            while(true){syncCloud(false);delay(120000L)}
         }
     }
     LaunchedEffect(desktopState,followDesktop,player,songs){
@@ -545,6 +668,47 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                 TextButton(onClick={backupExporter.launch("aeri-library.json")}){Text("Export portable library")}
                                 TextButton(onClick={backupImporter.launch(arrayOf("application/json","text/plain"))}){Text("Merge portable backup")}
                             }
+                            item{
+                                Section("Jam · Listen together")
+                                Text("Create or join an upstream-compatible room. Each listener needs an authorized audio match. Foreground listening only.",color=Soft)
+                                if(jam==null){
+                                    Button(onClick={dialog="jam"}){Text("Create or join Jam")}
+                                }else{
+                                    Text("Room ${jam?.code} · ${jamRoom.status}",fontWeight=FontWeight.Bold)
+                                    Text(jamRoom.members.joinToString(", "),color=Soft,maxLines=2)
+                                    if(jamRoom.isHost){
+                                        Row(verticalAlignment=Alignment.CenterVertically){Text("Guest playback controls",Modifier.weight(1f));Switch(jamRoom.control,{jam?.hostControl(it,jamRoom.allowQueue)})}
+                                        Row(verticalAlignment=Alignment.CenterVertically){Text("Guest queue requests",Modifier.weight(1f));Switch(jamRoom.allowQueue,{jam?.hostControl(jamRoom.control,it)})}
+                                        TextButton(onClick={jam?.close(true);jam=null}){Text("End Jam")}
+                                    }else if(jamRoom.connected){
+                                        val tick=jamRoom.tick
+                                        val matched=songs.any{it.videoId.isNotBlank()&&it.videoId==tick?.id}
+                                        if(tick!=null&&!matched)Text("Waiting for a matching authorized track",color=Soft)
+                                        if(jamRoom.control)Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                                            IconButton(onClick={jam?.request("prev")}){Icon(Icons.Filled.SkipPrevious,"Jam previous")}
+                                            IconButton(onClick={jam?.request("toggle")}){Icon(if(tick?.playing==true)Icons.Filled.Pause else Icons.Filled.PlayArrow,"Jam play or pause")}
+                                            IconButton(onClick={jam?.request("skip")}){Icon(Icons.Filled.SkipNext,"Jam next")}
+                                        }
+                                        jamRoom.tracks.take(5).forEachIndexed{index,t->
+                                            TextButton(enabled=jamRoom.control,onClick={jam?.request("jump",index.toLong())}){Text(t.title,maxLines=1)}
+                                        }
+                                    }
+                                    TextButton(onClick={if(!jamRoom.isHost)player?.pause();jam?.close();jam=null}){Text("Leave Jam")}
+                                }
+                                Section("Cloud library")
+                                Text("Private encrypted library across your devices, even when the PC is off. No audio files are uploaded.",color=Soft)
+                                if(cloud==null)Button(onClick={dialog="cloud"}){Text("Connect cloud sync")}
+                                else{
+                                    Button(onClick={scope.launch{syncCloud()}},enabled=!cloudBusy){Text(if(cloudBusy)"Syncing…" else "Sync now")}
+                                    Row(verticalAlignment=Alignment.CenterVertically){
+                                        Column(Modifier.weight(1f)){Text("Automatic cloud sync");Text("Every two minutes while open",color=Soft,fontSize=12.sp)}
+                                        Switch(checked=cloudAuto,onCheckedChange={cloudAuto=it})
+                                    }
+                                    if(cloudStatus.isNotBlank())Text(cloudStatus,color=Soft)
+                                    TextButton(onClick={cloudAuto=false;cloud=null;cloudKey="";cloudStatus=""}){Text("Disconnect cloud")}
+                                    TextButton(onClick={dialog="deleteCloud"},enabled=!cloudBusy){Text("Delete encrypted cloud backup",color=MaterialTheme.colorScheme.error)}
+                                }
+                            }
                             item{Section("Listening statistics");Text("${songs.sumOf{it.plays}} plays  •  ${songs.size} tracks",color=Soft)}
                             items(songs.filter{it.plays>0}.sortedByDescending{it.plays}.take(10)){s->Row{Text(s.title,Modifier.weight(1f),maxLines=1);Text("${s.plays} plays",color=Soft)}}
                             item{
@@ -596,7 +760,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
                                             }catch(e:Exception){message=e.message?:"Handoff failed"}
                                         }
                                     }){Text("Continue this matched track on phone")}
-                                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN or private VPN · matched tracks, while app is open",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={followDesktop=it})}
+                                    Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("Follow PC playback");Text("LAN or private VPN · matched tracks, while app is open",color=Soft,fontSize=12.sp)};Switch(checked=followDesktop,onCheckedChange={if(jam==null)followDesktop=it else message="Leave Jam before following PC"})}
                                     if(matching!=null&&current?.id==matching.id&&player!=null)TextButton(onClick={
                                         val client=desktop
                                         val localPosition=position
@@ -626,6 +790,42 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             }
         }
         when(dialog){
+            "jam"->AlertDialog(onDismissRequest={dialog=""},title={Text("Listen together")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+                Text("Join an existing Aeri Jam or create one. Your chosen display name is shared with other members. Audio is never sent to the relay.")
+                OutlinedTextField(jamName,{jamName=it.take(40)},label={Text("Display name")})
+                OutlinedTextField(jamCode,{jamCode=it.take(20)},label={Text("Room code")})
+                OutlinedTextField(jamAddress,{jamAddress=it},label={Text("WSS relay")})
+            }},confirmButton={TextButton(enabled=jamName.isNotBlank()&&JamWire.normalize(jamCode)!=null,onClick={connectJam(false)}){Text("Join")}},
+                dismissButton={TextButton(enabled=jamName.isNotBlank(),onClick={connectJam(true)}){Text("Create room")}})
+
+            "cloud"->AlertDialog(onDismissRequest={dialog="";cloudKey="";showCloudKey=false},title={Text("Connect cloud library")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+                Text("Create a random key for your own devices. Never share the library key with friends; share Jam codes instead. Save the key securely: the server cannot recover it.")
+                OutlinedTextField(cloudAddress,{cloudAddress=it},label={Text("HTTPS sync server")},singleLine=true)
+                OutlinedTextField(cloudKey,{cloudKey=it},label={Text("Private sync key")},singleLine=true,visualTransformation=if(showCloudKey)androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Row{
+                    TextButton(onClick={cloudKey=CloudCipher.generateKey();showCloudKey=true}){Text("Generate key")}
+                    TextButton(onClick={showCloudKey=!showCloudKey}){Text(if(showCloudKey)"Hide" else "Show")}
+                }
+                if(cloudKey.isNotBlank())TextButton(onClick={
+                    val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Aeri private sync key",cloudKey))
+                    message="Key copied; store it privately"
+                }){Text("Copy private key")}
+            }},confirmButton={TextButton(onClick={
+                runCatching{CloudLibrary(cloudAddress,cloudKey)}.onSuccess{cloud=it;cloudKey="";showCloudKey=false;cloudStatus="Ready to sync";dialog=""}
+                    .onFailure{message=it.message?:"Invalid cloud configuration"}
+            }){Text("Connect")}},dismissButton={TextButton(onClick={dialog="";cloudKey="";showCloudKey=false}){Text("Cancel")}})
+            "deleteCloud"->AlertDialog(onDismissRequest={dialog=""},title={Text("Delete cloud backup?")},text={Text("This deletes the encrypted copy from the server. Local libraries are kept.")},confirmButton={TextButton(onClick={
+                val client=cloud;cloudAuto=false;dialog=""
+                scope.launch{
+                    cloudBusy=true
+                    try{if(client!=null)withContext(Dispatchers.IO){client.remove()};cloudStatus="Cloud backup deleted";message=cloudStatus}
+                    catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:Exception){message=e.message?:"Cloud delete failed"}
+                    finally{cloudBusy=false}
+                }
+            }){Text("Delete")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
+
             "sleep"->AlertDialog(onDismissRequest={dialog=""},title={Text("Sleep timer")},text={Column{
                 listOf(0,15,30,60,120).forEach{minutes->TextButton(onClick={effect(SLEEP_COMMAND,Bundle().apply{putInt("minutes",minutes)}){sleepMinutes=minutes};dialog=""}){Text(if(minutes==0)"Disable" else "$minutes minutes")}}
             }},confirmButton={TextButton(onClick={dialog=""}){Text("Close")}})
@@ -652,6 +852,7 @@ private fun Aeri(player: MediaController?, connectionError:Boolean) {
             "url"->AlertDialog(onDismissRequest={dialog=""},title={Text("Add audio stream")},text={Column{Text("Use a direct HTTPS audio URL you are authorized to play.");OutlinedTextField(value=text,onValueChange={text=it},label={Text("Title")});OutlinedTextField(value=url,onValueChange={url=it},label={Text("HTTPS URL")})}},confirmButton={TextButton(enabled=text.isNotBlank()&&runCatching{val u=java.net.URI(url.trim());u.scheme=="https"&&u.host!=null&&u.userInfo==null}.getOrDefault(false),onClick={songs=songs+Song(UUID.randomUUID().toString(),text.trim(),"Online audio",url.trim());save();dialog=""}){Text("Add")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "playlist"->AlertDialog(onDismissRequest={dialog=""},title={Text("New playlist")},text={OutlinedTextField(value=text,onValueChange={text=it},label={Text("Playlist name")})},confirmButton={TextButton(enabled=text.isNotBlank(),onClick={playlists=playlists+Playlist(UUID.randomUUID().toString(),text.trim(),emptyList());save();dialog=""}){Text("Create")}},dismissButton={TextButton(onClick={dialog=""}){Text("Cancel")}})
             "song"->editSong?.let{s->AlertDialog(onDismissRequest={dialog=""},title={Text(s.title)},text={Column{
+                if(jamRoom.connected&&!jamRoom.isHost&&jamRoom.allowQueue&&DesktopCatalog.validId(s.videoId))TextButton(onClick={if(jam?.add(s)==true)message="Jam request sent";dialog=""}){Text("Add to Jam queue")}
                 if(Catalog.https(s.sourceUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.sourceUrl)))}.onFailure{message="Cannot open source"}}){Text("Track source")}
                 if(Catalog.https(s.licenseUrl))TextButton(onClick={runCatching{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(s.licenseUrl)))}.onFailure{message="Cannot open license"}}){Text("Track license")}
                 TextButton(onClick={update(s.copy(favorite=!s.favorite));dialog=""}){Text(if(s.favorite)"Remove favorite" else "Add favorite")}

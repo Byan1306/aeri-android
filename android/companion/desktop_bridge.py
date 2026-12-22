@@ -323,6 +323,7 @@ def main():
     parser.add_argument("--port", type=int, default=28443)
     parser.add_argument("--cert", required=True, help="PEM certificate")
     parser.add_argument("--key", required=True, help="PEM private key")
+    parser.add_argument("--cloud-url", help="Optional HTTPS cloud library server; prompts for the private key")
     parser.add_argument("--catalog", action="store_true", help="Enable authorized metadata-only catalog queries to matching PC build")
     parser.add_argument("--library", default=str(Path.home() / ".aeri-android" / "library.json"), help="Private portable-library storage file")
     args = parser.parse_args()
@@ -335,6 +336,23 @@ def main():
     token = secrets.token_urlsafe(32)
     desktop = Desktop()
     library = LibraryStore(args.library)
+    if args.cloud_url:
+        import getpass
+        from cloud_sync import Client
+        cloud = Client(args.cloud_url, getpass.getpass("Private cloud sync key: "))
+        def cloud_loop():
+            while desktop.running:
+                try:
+                    cloud.sync(library)
+                    print("Cloud library synced",flush=True)
+                except Exception:
+                    # Never log credentials, group identifiers, URLs, or plaintext.
+                    print("Cloud sync failed; will retry",flush=True)
+                for _ in range(120):
+                    if not desktop.running:
+                        return
+                    time.sleep(1)
+        threading.Thread(target=cloud_loop,daemon=True).start()
     worker = threading.Thread(target=desktop.loop, daemon=True)
     servers = []
     workers = []
