@@ -14,3 +14,6 @@ Check git branch --show-current and git log -5 on android-port. From android/ ru
 
 - be8cceb · CI mirror. Both previous d361e52 Android jobs hit HTTP 429 before running Android checks.
 - 🟢 Host JNI bridge tested via Java 21 -Xcheck:jni with real Commons JSON, oversized and malformed byte arrays. Seven locked Rust tests passed. 🟡 Android loading and UI integration pending. The public search path uses documented providers only, never WEB_REMIX HTTP or separated YouTube audio.
+
+- 71d6e2f · Rust/JNI. A live Beethoven query yielded 12 rows, 6 eligible. A ranged HTTPS read of the first resolved URL decoded as Vorbis 44100 Hz in ffprobe.
+- 🟡 Search → Search open audio uses paginated Commons metadata, native filtering, local library and Media3. YouTube Music opens the official service without credentials. Optional YouTube Data API music video search uses a session key; no live key tested. No extraction, background YouTube playback or account sync. Run MusicEngineTest and listen on device.
